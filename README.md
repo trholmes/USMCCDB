@@ -379,7 +379,12 @@ import-created institutions (step 3 above).
 Photos live in a dedicated `photos` volume, are served (to signed-in members
 only) at `/api/v1/people/{id}/photo`, appear as avatars in the directory and
 profiles, and are included in the nightly backups. Members and the office can
-also upload/replace a photo by clicking the avatar on a profile page. Every
+also upload/replace a photo by clicking the avatar on a profile page. A picked
+photo (on the profile page and on the registration form) first opens a crop
+dialog: drag and zoom it into a square, with a circle showing the avatar
+here and a dashed band showing the strip the muoncollider.us People page
+cards display, which only ever show the middle of the square. "Adjust crop"
+under a profile avatar re-crops the photo already on file. Every
 photo is normalized on the way in — re-encoded to WebP with the longest edge
 capped at 1024 px and all metadata (including EXIF GPS) stripped — so files
 stay small and uniform whatever people upload
