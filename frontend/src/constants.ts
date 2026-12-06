@@ -11,6 +11,19 @@ export const CAREER_STAGES = [
   { value: 'other', label: 'Other' },
 ]
 
+// The Position choices on the registration form, matching the old
+// registration form's options (issue #205). Picking "Other" reveals a
+// free-text box whose answer is stored as the professional title; the
+// office can still assign the remaining career stages (engineer, …).
+export const REGISTRATION_POSITIONS = [
+  { value: 'undergrad', label: 'Undergraduate Student' },
+  { value: 'grad', label: 'Graduate Student' },
+  { value: 'postdoc', label: 'Postdoc' },
+  { value: 'faculty', label: 'Faculty' },
+  { value: 'staff', label: 'Lab Scientist' },
+  { value: 'other', label: 'Other' },
+]
+
 // Display label for a career stage value (falls back to the raw value for
 // anything unknown, and '' for missing history).
 export const careerStageLabel = (value: string | null | undefined): string =>

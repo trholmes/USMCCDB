@@ -24,7 +24,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import { useSession } from '../auth/SessionContext'
-import { CAREER_STAGES, joinList, RESEARCH_AREAS, STUDENT_STAGES } from '../constants'
+import { joinList, REGISTRATION_POSITIONS, RESEARCH_AREAS, STUDENT_STAGES } from '../constants'
 import { PublicListingChoice } from '../components/PublicListingChoice'
 import { ACCEPTED_PHOTO_TYPES, preparePhoto } from '../photos'
 
@@ -63,9 +63,10 @@ export default function RegisterPage() {
     family_name: '',
     preferred_name: '',
     email: '',
-    career_stage: 'other',
-    // Free-text position ("Scientist Emeritus"); the public People page
-    // shows it where the career stage is "other" (issue #205).
+    career_stage: '',
+    // The "Other:" position in the registrant's own words ("Scientist
+    // Emeritus"); shown on the public People page instead of "Other"
+    // (issue #205).
     professional_title: '',
     usmcc_percent: '' as number | string,
     institution_name: '',
@@ -199,6 +200,12 @@ export default function RegisterPage() {
       : null
 
   const isStudent = STUDENT_STAGES.includes(form.career_stage)
+  const otherPosition = form.career_stage === 'other'
+  const positionError = !form.career_stage
+    ? 'Please select your position.'
+    : otherPosition && !form.professional_title.trim()
+      ? 'Please describe your position next to "Other".'
+      : null
   const advisorError =
     isStudent && !form.advisor_approved
       ? 'Please confirm that your advisor has approved you joining the USMCC.'
@@ -210,7 +217,7 @@ export default function RegisterPage() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setAttempted(true)
-    const error = instUsError || advisorError || votingError
+    const error = positionError || instUsError || advisorError || votingError
     if (error) {
       notifications.show({ color: 'red', message: error })
       return
@@ -224,7 +231,9 @@ export default function RegisterPage() {
         advisor_approved: isStudent && form.advisor_approved,
         middle_name: form.middle_name || null,
         preferred_name: form.preferred_name || null,
-        professional_title: form.professional_title.trim() || null,
+        // Only the "Other:" answer is a free-text title; a title typed and
+        // then abandoned for a listed position is dropped.
+        professional_title: otherPosition ? form.professional_title.trim() || null : null,
         usmcc_percent:
           percentUncertain || form.usmcc_percent === '' ? null : Number(form.usmcc_percent),
         institution_id: instMatch?.id ?? null,
@@ -379,25 +388,25 @@ export default function RegisterPage() {
               />
               <Select
                 label="Position"
-                data={CAREER_STAGES}
-                value={form.career_stage}
-                onChange={(v) => set('career_stage', v || 'other')}
+                required
+                placeholder="Select…"
+                data={REGISTRATION_POSITIONS}
+                value={form.career_stage || null}
+                onChange={(v) => set('career_stage', v || '')}
+                error={attempted && !form.career_stage ? positionError : undefined}
               />
-              <TextInput
-                label={
-                  form.career_stage === 'other'
-                    ? 'Professional title'
-                    : 'Professional title (optional)'
-                }
-                description={
-                  form.career_stage === 'other'
-                    ? 'Your position in your own words, e.g. "Scientist Emeritus" — shown on the public People page instead of "Other".'
-                    : 'Your position in your own words, e.g. "Associate Professor".'
-                }
-                maxLength={200}
-                value={form.professional_title}
-                onChange={(e) => set('professional_title', e.currentTarget.value)}
-              />
+              {otherPosition && (
+                <TextInput
+                  mt={-4}
+                  label="Other:"
+                  description='Your position in your own words, e.g. "Scientist Emeritus" — shown on the public People page.'
+                  required
+                  maxLength={200}
+                  value={form.professional_title}
+                  onChange={(e) => set('professional_title', e.currentTarget.value)}
+                  error={attempted ? positionError : undefined}
+                />
+              )}
               {isStudent && (
                 <Checkbox
                   mt={-4}
