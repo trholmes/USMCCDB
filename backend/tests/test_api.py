@@ -1890,12 +1890,13 @@ def test_admin_contact_role_and_scoped_edits(admin):
     ).json()
     assert [x["person_id"] for x in rows] == [contact_pid]
 
-    # Members record the charter institutional info on their own profile…
+    # Members record the charter institutional info on their own profile:
+    # the position (free text behind "other") and research time…
     r = member.patch(
         f"/api/v1/people/{member_pid}",
         json={
+            "career_stage": "other",
             "professional_title": "Research Scientist",
-            "department": "Physics",
             "usmcc_percent": 50,
         },
     )
@@ -1914,26 +1915,34 @@ def test_admin_contact_role_and_scoped_edits(admin):
             "given_name": "Tia",
             "family_name": "Titled",
             "email": "tia.titled@example.edu",
+            "career_stage": "other",
             "professional_title": "Beam Physicist",
-            "department": "Accelerator Division",
             "usmcc_percent": 25,
         },
     )
     assert applied.status_code == 201, applied.text
     fetched = admin.get(f"/api/v1/people/{applied.json()['id']}").json()
     assert fetched["professional_title"] == "Beam Physicist"
-    assert fetched["department"] == "Accelerator Division"
     assert fetched["usmcc_percent"] == 25
+    # The free text belongs to "other" only: a listed stage drops it, on
+    # registration and on edit alike.
+    listed_stage = admin.post(
+        "/api/v1/people/register",
+        json={"given_name": "Fay", "family_name": "Faculty", "email": "fay.faculty@example.edu",
+              "career_stage": "faculty", "professional_title": "Ignored"},
+    ).json()
+    assert admin.get(f"/api/v1/people/{listed_stage['id']}").json()["professional_title"] is None
 
     # The admin contact keeps that info up to date for people currently at
     # their institution…
     r = contact.patch(
         f"/api/v1/people/{member_pid}",
-        json={"department": "Physics & Astronomy", "usmcc_percent": 40, "career_stage": "staff"},
+        json={"usmcc_percent": 40, "career_stage": "staff"},
     )
     assert r.status_code == 200, r.text
-    assert r.json()["department"] == "Physics & Astronomy"
+    assert r.json()["usmcc_percent"] == 40
     assert r.json()["career_stage"] == "staff"
+    assert r.json()["professional_title"] is None  # cleared with the stage
     # …but cannot touch anything else…
     assert contact.patch(
         f"/api/v1/people/{member_pid}", json={"email": "hijack@example.edu"}
@@ -5993,10 +6002,18 @@ def test_public_people_list(admin, tmp_path_factory):
     # The member's own position text rides along so the page can show it in
     # place of "Other" (issue #205).
     assert row["professional_title"] is None
-    admin.patch(f"/api/v1/people/{listed}", json={"professional_title": "Lab Emeritus"})
+    admin.patch(
+        f"/api/v1/people/{listed}",
+        json={"career_stage": "other", "professional_title": "Lab Emeritus"},
+    )
     assert {p["id"]: p for p in anon.get("/api/v1/people/public").json()}[listed][
         "professional_title"
     ] == "Lab Emeritus"
+    # Back to a listed stage: the free text goes with it.
+    admin.patch(f"/api/v1/people/{listed}", json={"career_stage": "postdoc"})
+    assert {p["id"]: p for p in anon.get("/api/v1/people/public").json()}[listed][
+        "professional_title"
+    ] is None
     # Nothing internal leaves the building.
     for key in ("email", "status", "is_voting", "notes", "usmcc_percent", "photo_file"):
         assert key not in row

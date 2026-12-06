@@ -40,7 +40,7 @@ the roles below it.**
 ### What every member can do
 
 - **Own profile**: edit the `SELF_EDITABLE` fields — preferred name, email,
-  career stage, professional title, department, research time on µC,
+  position (career stage, with the position in their own words for "other"), research time on µC,
   research areas, expertise, voting flag, public-listing consent (name and
   photo on muoncollider.us/people, and being named as the speaker on the
   public talks page), grant numbers, acknowledgement text — and
@@ -69,7 +69,7 @@ Some permissions come from a relationship to the record rather than the role:
 |---|---|
 | **Publication contact** (attached with the `contact` role; the creator automatically) | Edit the paper, attach and remove people (except reviewers), request collaboration review and withdraw that request, generate the paper's author list. |
 | **Working-group coordinator** (active `wg_coordinator` position for that group) | Add and remove members of the group. For publications tagged with the group: the same as a contact. |
-| **Administrative Institutional Contact** (active `admin_contact` position for that institution) | Edit the `ADMIN_CONTACT_EDITABLE` fields — career stage, professional title, department, research time — of people currently at the institution, and approve or reject **pending** registrations of people at the institution (Approve / Reject buttons on the profile page). The Alerts panel shows them those pending registrations and nothing else. |
+| **Administrative Institutional Contact** (active `admin_contact` position for that institution) | Edit the `ADMIN_CONTACT_EDITABLE` fields — position (career stage, with the free text behind "other"), research time — of people currently at the institution, and approve or reject **pending** registrations of people at the institution (Approve / Reject buttons on the profile page). The Alerts panel shows them those pending registrations and nothing else. |
 | **Talk creator** | Edit or delete the talk. |
 
 ## View as (admin)

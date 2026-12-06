@@ -17,7 +17,7 @@ import PersonSelect from '../components/PersonSelect'
 import WorkingGroupModal from '../components/WorkingGroupModal'
 import { AreaBadges } from '../components/AreaBadge'
 import { SortableTh, useSortable, type Accessors } from '../components/sortable'
-import { REPRESENTATIVE_AREAS, splitList } from '../constants'
+import { positionLabel, REPRESENTATIVE_AREAS, splitList } from '../constants'
 import { coordinatorChangeEmails, useEmailConfirm } from '../emailWarnings'
 import { today } from '../dates'
 
@@ -352,7 +352,7 @@ export default function WorkingGroupsPage() {
                           )}
                         </Group>
                       </Table.Td>
-                      <Table.Td>{p.career_stage}</Table.Td>
+                      <Table.Td>{positionLabel(p)}</Table.Td>
                       <Table.Td>{p.email}</Table.Td>
                       {canManage(wg.id) && (
                         <Table.Td>

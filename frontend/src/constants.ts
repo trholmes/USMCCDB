@@ -25,6 +25,16 @@ export const REGISTRATION_POSITIONS = ['undergrad', 'grad', 'postdoc', 'faculty'
 export const careerStageLabel = (value: string | null | undefined): string =>
   CAREER_STAGES.find((s) => s.value === value)?.label ?? value ?? ''
 
+// A member's position as shown everywhere: the career stage's label, or
+// for "other" the position in their own words when they gave one.
+export const positionLabel = (p: {
+  career_stage: string
+  professional_title?: string | null
+}): string =>
+  p.career_stage === 'other' && p.professional_title
+    ? p.professional_title
+    : careerStageLabel(p.career_stage)
+
 // Account roles, most to least privileged (mirrors UserRole / ROLE_RANK in
 // backend/app/models/auth.py). Each role holds every permission of the ones
 // below it. `leadership` and `speakers_committee` (issue #167) are assigned explicitly
@@ -58,7 +68,6 @@ export const SELF_STATUSES = ['active', 'inactive', 'alumni']
 export const ADMIN_CONTACT_EDITABLE = [
   'career_stage',
   'professional_title',
-  'department',
   'usmcc_percent',
 ]
 

@@ -241,10 +241,10 @@ class PersonRegistration(BaseModel):
     # authenticated ORCID sign-in or office entry — a self-asserted iD on the
     # public form would feed the sign-in auto-link with unverified claims.
     career_stage: CareerStage = CareerStage.other
-    # Charter institutional info: professional title in the organization,
-    # department, and percent of research time devoted to the USMCC.
+    # The position in the registrant's own words when career_stage is
+    # `other` (ignored for any other stage), and the percent of research
+    # time devoted to the USMCC.
     professional_title: str | None = Field(default=None, max_length=200)
-    department: str | None = Field(default=None, max_length=200)
     usmcc_percent: int | None = Field(default=None, ge=0, le=100)
     institution_id: int | None = None
     institution_name: str | None = None  # free text if not in the list yet
@@ -298,7 +298,6 @@ class PersonUpdate(BaseModel):
     orcid: str | None = Field(default=None, pattern=ORCID_RE)
     career_stage: CareerStage | None = None
     professional_title: str | None = Field(default=None, max_length=200)
-    department: str | None = Field(default=None, max_length=200)
     usmcc_percent: int | None = Field(default=None, ge=0, le=100)
     is_voting: bool | None = None
     advisor_approved: bool | None = None
@@ -384,6 +383,9 @@ class PersonSummary(ORMModel):
     email: str
     orcid: str | None
     career_stage: CareerStage
+    # The position in the member's own words when career_stage is `other`
+    # ("Scientist Emeritus"); null for every other stage.
+    professional_title: str | None = None
     status: MemberStatus
     is_voting: bool
     photo_file: str | None = None
@@ -412,9 +414,9 @@ class PersonPublic(BaseModel):
     id: int
     name: str
     career_stage: CareerStage
-    # The member's own position text (charter professional title). The page
-    # shows it where the career stage is `other` (issue #205), so emeriti and
-    # the like read as "FNAL emeritus" instead of "Other".
+    # The position in the member's own words when career_stage is `other`
+    # (issue #205), so emeriti and the like read as "FNAL emeritus" instead
+    # of "Other"; null for every other stage.
     professional_title: str | None = None
     research_areas: str | None = None
     # Current primary institution; the page groups members by it.
@@ -482,8 +484,6 @@ class WorkingGroupRef(ORMModel):
 
 class PersonOut(PersonSummary):
     middle_name: str | None = None
-    professional_title: str | None = None
-    department: str | None = None
     usmcc_percent: int | None = None
     advisor_approved: bool = False
     public_listing_consent: bool = False

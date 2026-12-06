@@ -128,12 +128,13 @@ class Person(TimestampedBase):
     career_stage: Mapped[CareerStage] = mapped_column(
         Enum(CareerStage, name="career_stage"), default=CareerStage.other, nullable=False
     )
-    # Charter institutional info, kept up to date by the member and their
-    # institution's Administrative Institutional Contact: professional title
-    # in the organization, department, and the percent of research time
-    # devoted to the USMCC (0–100).
+    # The position in the member's own words when career_stage is `other`
+    # ("Scientist Emeritus"); null for every other stage (the API clears it).
+    # Shown wherever the career stage is, including the public People page.
     professional_title: Mapped[str | None] = mapped_column(String(200))
-    department: Mapped[str | None] = mapped_column(String(200))
+    # Percent of research time devoted to the USMCC (0–100); charter
+    # institutional info kept up to date by the member and their
+    # institution's Administrative Institutional Contact.
     usmcc_percent: Mapped[int | None] = mapped_column(Integer)
     status: Mapped[MemberStatus] = mapped_column(
         Enum(MemberStatus, name="member_status"), default=MemberStatus.pending, nullable=False

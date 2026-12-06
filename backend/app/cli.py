@@ -938,9 +938,9 @@ def import_members_xlsx(
     "Public" column, whose opt-out selections carry over to
     public_listing_consent so imported accounts keep the choice they made
     on the old system (issue #173). A Position the importer can't map to a
-    career stage becomes the member's professional title (if they have
-    none yet), so re-running the import backfills the titles an earlier
-    import dropped (issue #205)."""
+    career stage is kept as the free text behind "other" (if the member has
+    none yet), so re-running the import backfills what an earlier import
+    dropped (issue #205)."""
     import openpyxl
 
     from app.routers.people import _current_institution_is_us, _voting_eligible
@@ -1050,9 +1050,9 @@ def import_members_xlsx(
                     person.usmcc_percent = percent
                 updated += 1
             # A position the form doesn't map to a career stage ("FNAL
-            # emeritus", "Executive Vice President") is kept as the member's
-            # professional title so the public page can show it instead of
-            # "Other" (issue #205). A title the member already set wins, so a
+            # emeritus", "Executive Vice President") is kept as the free text
+            # behind "other" so the public page can show it instead of
+            # "Other" (issue #205). Text the member already set wins, so a
             # re-import backfills blanks without overwriting anyone's edit.
             if stage == CareerStage.other and position and not person.professional_title:
                 person.professional_title = position[:200]
