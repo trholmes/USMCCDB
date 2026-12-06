@@ -18,9 +18,10 @@ import {
   Title,
 } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
+import PhotoCropModal from '../components/PhotoCropModal'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { api, uploadFile } from '../api/client'
+import { api, photoUrl, uploadFile } from '../api/client'
 import type {
   Affiliation,
   AuthorPeriod,
@@ -214,9 +215,25 @@ export default function PersonPage() {
     (r) => !r.hidden && (isOffice || r.value === 'wg_coordinator'),
   ).map((r) => ({ value: r.value, label: r.label }))
 
-  const uploadPhoto = async (file: File | undefined) => {
-    if (!file || !person) return
+  // The picked file while the crop dialog is open; the cropped square is
+  // what gets uploaded.
+  const [cropFile, setCropFile] = useState<File | null>(null)
+  // Re-crop the photo already on file (older uploads were not cropped).
+  const recropExisting = async () => {
+    if (!person?.photo_file) return
     try {
+      const resp = await fetch(photoUrl(person.id, person.photo_file), { credentials: 'same-origin' })
+      if (!resp.ok) throw new Error('Could not load the current photo')
+      setCropFile(new File([await resp.blob()], 'current.webp', { type: 'image/webp' }))
+    } catch (err: any) {
+      notifications.show({ color: 'red', message: err.message })
+    }
+  }
+  const uploadPhoto = async (blob: Blob) => {
+    setCropFile(null)
+    if (!person) return
+    try {
+      const file = new File([blob], 'photo.jpg', { type: 'image/jpeg' })
       const res = await uploadFile<{ warning?: string | null }>(`/people/${person.id}/photo`, file)
       notifications.show({ message: 'Photo updated' })
       // Too small to look sharp on the public People page (issue #205).
@@ -706,6 +723,7 @@ export default function PersonPage() {
     <Stack>
       <Group justify="space-between">
         <Group align="flex-start">
+          <Stack gap={2} align="center">
           {isSelf || isOffice ? (
             <div
               style={{ position: 'relative', width: 72, height: 72, cursor: 'pointer' }}
@@ -740,13 +758,23 @@ export default function PersonPage() {
           ) : (
             <PersonAvatar person={person} size={72} />
           )}
+          {(isSelf || isOffice) && person.photo_file && (
+            <Anchor size="xs" c="dimmed" onClick={recropExisting} title="Reposition or zoom the current photo">
+              Adjust crop
+            </Anchor>
+          )}
+          </Stack>
           <input
             ref={fileInput}
             type="file"
             accept="image/jpeg,image/png,image/webp,image/gif"
             hidden
-            onChange={(e) => uploadPhoto(e.currentTarget.files?.[0])}
+            onChange={(e) => {
+              setCropFile(e.currentTarget.files?.[0] ?? null)
+              e.currentTarget.value = '' // so picking the same file again re-opens the dialog
+            }}
           />
+          <PhotoCropModal file={cropFile} onCancel={() => setCropFile(null)} onDone={uploadPhoto} />
         <div>
           <Title order={3}>
             {[person.given_name, person.middle_name, person.family_name]
