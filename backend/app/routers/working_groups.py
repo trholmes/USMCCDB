@@ -22,7 +22,7 @@ from app.schemas.membership import (
     WorkingGroupOut,
     WorkingGroupUpdate,
 )
-from app.services import notifications
+from app.services import notifications, website
 from app.security import (
     can_manage_working_groups,
     get_current_user,
@@ -290,6 +290,7 @@ def create_collab_role(
             )
     db.commit()
     db.refresh(role)
+    website.queue(background)  # the public leadership feed changed (issue #204)
     return CollabRoleOut.model_validate(role)
 
 
@@ -328,6 +329,7 @@ def update_collab_role(
         )
     db.commit()
     db.refresh(role)
+    website.queue(background)  # the public leadership feed changed (issue #204)
     return CollabRoleOut.model_validate(role)
 
 
@@ -351,3 +353,4 @@ def delete_collab_role(
         )
     db.delete(role)
     db.commit()
+    website.queue(background)

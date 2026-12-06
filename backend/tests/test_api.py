@@ -2629,6 +2629,65 @@ def test_import_members_xlsx_public_column(admin, tmp_path):
     assert person("ivan.included")["public_listing_consent"] is True
 
 
+def test_import_members_xlsx_keeps_unmapped_position(admin, tmp_path):
+    """A Position the importer can't map to a career stage ("FNAL emeritus")
+    is kept as the professional title so the public page can show it instead
+    of "Other" (issue #205); a title the member already set is never
+    overwritten; recognized positions set no title; and double spaces in
+    name cells are collapsed."""
+    from datetime import datetime
+
+    import openpyxl
+
+    from app.cli import import_members_xlsx
+
+    header = [
+        "Timestamp", "According to this definition, are you registering",
+        "First Name", "Middle Name", "Last Name", "Primary Affiliation",
+        "Any additional affiliations", "Email", "ORCID ID (if available)",
+        "Position", "Area(s) of Expertise",
+    ]
+
+    def build(rows):
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Members"
+        ws.append(header)
+        for r in rows:
+            ws.append(r)
+        path = tmp_path / "members.xlsx"
+        wb.save(path)
+        return path
+
+    def person(email_fragment: str) -> dict:
+        hit = admin.get("/api/v1/people", params={"q": email_fragment}).json()[0]
+        return admin.get(f"/api/v1/people/{hit['id']}").json()
+
+    common = [datetime(2025, 4, 10), "Non-voting member"]
+    rows = [
+        common + ["Daniel", None, "Emeritus", "TitleU", None,
+                  "daniel.emeritus@example.edu", None, "FNAL  emeritus", "Accelerator Physics"],
+        common + ["Fiona", None, "Faculty", "TitleU", None,
+                  "fiona.faculty@example.edu", None, "Faculty", "Accelerator Physics"],
+        common + ["Michael ", " ", "Spaces", "TitleU", None,
+                  "michael.spaces@example.edu", None, "Lab Emeritus", "Accelerator Physics"],
+    ]
+    import_members_xlsx(xlsx_path=build(rows), sheet="Members", authors_from_voting=False, dry_run=False)
+    d = person("daniel.emeritus")
+    assert d["career_stage"] == "other" and d["professional_title"] == "FNAL emeritus"
+    f = person("fiona.faculty")
+    assert f["career_stage"] == "faculty" and f["professional_title"] is None
+    m = person("michael.spaces")
+    assert (m["given_name"], m["middle_name"], m["professional_title"]) == ("Michael", None, "Lab Emeritus")
+
+    # The member's own edit survives a re-import; a blank gets backfilled.
+    admin.patch(f"/api/v1/people/{d['id']}", json={"professional_title": "Scientist Emeritus"})
+    admin.patch(f"/api/v1/people/{m['id']}", json={"professional_title": None})
+    import_members_xlsx(xlsx_path=build(rows), sheet="Members", authors_from_voting=False, dry_run=False)
+    assert person("daniel.emeritus")["professional_title"] == "Scientist Emeritus"
+    assert person("michael.spaces")["professional_title"] == "Lab Emeritus"
+
+
 def test_import_members_xlsx_voting_eligibility(admin, tmp_path):
     # A blank voting answer must not grant the flag, and explicit voting
     # requests are subject to the same charter rules the API enforces:
@@ -5931,6 +5990,13 @@ def test_public_people_list(admin, tmp_path_factory):
     assert row["institution_short"] == "PubU"
     assert row["orcid"] == "0000-0002-9079-593X"
     assert row["has_photo"] is True
+    # The member's own position text rides along so the page can show it in
+    # place of "Other" (issue #205).
+    assert row["professional_title"] is None
+    admin.patch(f"/api/v1/people/{listed}", json={"professional_title": "Lab Emeritus"})
+    assert {p["id"]: p for p in anon.get("/api/v1/people/public").json()}[listed][
+        "professional_title"
+    ] == "Lab Emeritus"
     # Nothing internal leaves the building.
     for key in ("email", "status", "is_voting", "notes", "usmcc_percent", "photo_file"):
         assert key not in row
@@ -6026,6 +6092,205 @@ def test_website_rebuild_dispatch(admin, monkeypatch):
         monkeypatch.delenv("WEBSITE_REPO")
         monkeypatch.delenv("WEBSITE_DISPATCH_TOKEN")
         get_settings.cache_clear()
+
+
+def test_public_leadership_feed(admin, tmp_path_factory):
+    """The public leadership feed (issue #204) lists current positions with
+    their printed title and holder (name, institution, photo flag) for the
+    website's org chart: no sign-in, no email, ended and future positions
+    left out, administrative contacts left out, and the photo flag following
+    the holder's public-listing consent."""
+    os.environ["PHOTOS_DIR"] = str(tmp_path_factory.mktemp("leadership-photos"))
+    from io import BytesIO
+
+    from PIL import Image
+
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+
+    inst = admin.post(
+        "/api/v1/institutions", json={"name": "Org Chart U", "short_name": "OCU"}
+    ).json()
+    wg = admin.post(
+        "/api/v1/working-groups", json={"name": "Org Chart WG", "slug": "org-chart-wg"}
+    ).json()
+
+    def make(given: str, family: str, consent: bool) -> int:
+        r = admin.post(
+            "/api/v1/people/register",
+            json={
+                "given_name": given,
+                "family_name": family,
+                "email": f"{given}.{family}@example.edu".lower(),
+                "career_stage": "faculty",
+                "institution_id": inst["id"],
+                "public_listing_consent": consent,
+            },
+        )
+        assert r.status_code == 201, r.text
+        pid = r.json()["id"]
+        assert admin.post(f"/api/v1/people/{pid}/status", json={"status": "active"}).status_code == 200
+        return pid
+
+    chair = make("Cora", "Chairwoman", True)
+    rep = make("Rex", "Representative", False)
+    contact = make("Adam", "Contact", True)
+    former = make("Fay", "Former", True)
+    buf = BytesIO()
+    Image.new("RGB", (700, 700), "green").save(buf, format="PNG")
+    for pid in (chair, rep):
+        assert admin.post(
+            f"/api/v1/people/{pid}/photo", files={"file": ("me.png", buf.getvalue(), "image/png")}
+        ).status_code == 201
+
+    def position(**body) -> int:
+        r = admin.post("/api/v1/collab-roles", json=body)
+        assert r.status_code == 201, r.text
+        return r.json()["id"]
+
+    chair_role = position(person_id=chair, role="chair", start_date="2025-01-01")
+    position(person_id=chair, role="wg_coordinator", working_group_id=wg["id"], start_date="2025-01-01")
+    rep_role = position(
+        person_id=rep, role="representative", detail="Accelerator", start_date="2025-06-01"
+    )
+    position(
+        person_id=contact, role="admin_contact", institution_id=inst["id"], start_date="2025-01-01"
+    )
+    position(person_id=former, role="vice_chair", start_date="2024-01-01", end_date="2024-12-31")
+    position(person_id=former, role="secretary", start_date="2999-01-01")
+
+    anon = TestClient(app)
+    r = anon.get("/api/v1/people/public/leadership")
+    assert r.status_code == 200, r.text
+    rows = r.json()
+    by_id = {row["id"]: row for row in rows}
+    assert chair_role in by_id and rep_role in by_id
+    assert not any(row["person"]["id"] in (contact, former) for row in rows)
+
+    c = by_id[chair_role]
+    assert c["role"] == "chair" and c["title"] == "Chair" and c["detail"] is None
+    assert c["person"] == {
+        "id": chair,
+        "name": "Cora Chairwoman",
+        "institution": "Org Chart U",
+        "institution_short": "OCU",
+        "has_photo": True,
+    }
+    assert c["start_date"] == "2025-01-01" and c["end_date"] is None
+    assert c["working_group"] is None and c["institution"] is None
+    rr = by_id[rep_role]
+    assert rr["title"] == "Accelerator Representative" and rr["detail"] == "Accelerator"
+    # No consent: named (the office is public record) but no photo.
+    assert rr["person"]["has_photo"] is False
+    assert anon.get(f"/api/v1/people/public/{rep}/photo").status_code == 404
+    assert anon.get(f"/api/v1/people/public/{chair}/photo").status_code == 200
+    coord = next(row for row in rows if row["role"] == "wg_coordinator" and row["person"]["id"] == chair)
+    assert coord["title"] == "Working Group Coordinator"
+    assert coord["working_group"] == "Org Chart WG" and coord["working_group_slug"] == "org-chart-wg"
+    # Chair sorts first; nothing internal in the rows.
+    ids = [row["id"] for row in rows]
+    assert ids.index(chair_role) < ids.index(rep_role)
+    for row in rows:
+        assert "email" not in row["person"] and "person_id" not in row
+
+    # Ending the term takes the position off the feed; an inactive holder too.
+    admin.patch(f"/api/v1/collab-roles/{rep_role}", json={"end_date": "2025-12-31"})
+    admin.post(f"/api/v1/people/{chair}/status", json={"status": "inactive"})
+    ids = {row["id"] for row in anon.get("/api/v1/people/public/leadership").json()}
+    assert rep_role not in ids and chair_role not in ids
+
+
+def test_website_rebuild_dispatch_on_position_change(admin, monkeypatch):
+    """Leadership positions feed the public org chart (issue #204), so
+    adding, editing and removing one pokes the website like a profile edit."""
+    import httpx
+
+    from app.config import get_settings
+
+    calls: list[str] = []
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+    monkeypatch.setattr(httpx, "post", lambda url, **kw: calls.append(url) or FakeResponse())
+    pid = admin.post(
+        "/api/v1/people/register",
+        json={"given_name": "Pat", "family_name": "Position", "email": "pat.position@example.edu"},
+    ).json()["id"]
+    monkeypatch.setenv("WEBSITE_REPO", "example-org/example-site")
+    monkeypatch.setenv("WEBSITE_DISPATCH_TOKEN", "test-token")
+    get_settings.cache_clear()
+    try:
+        r = admin.post(
+            "/api/v1/collab-roles", json={"person_id": pid, "role": "secretary", "start_date": "2026-01-01"}
+        )
+        assert r.status_code == 201, r.text
+        rid = r.json()["id"]
+        assert admin.patch(f"/api/v1/collab-roles/{rid}", json={"end_date": "2026-06-30"}).status_code == 200
+        assert admin.delete(f"/api/v1/collab-roles/{rid}").status_code == 204
+        assert len(calls) == 3
+    finally:
+        monkeypatch.delenv("WEBSITE_REPO")
+        monkeypatch.delenv("WEBSITE_DISPATCH_TOKEN")
+        get_settings.cache_clear()
+
+
+def test_name_whitespace_is_squashed(admin):
+    """Double spaces inside a name ("Michael  Hedges", issue #205) are
+    collapsed on registration and on edit so they never reach the public
+    page."""
+    r = admin.post(
+        "/api/v1/people/register",
+        json={
+            "given_name": "  Michael   J. ",
+            "middle_name": "  ",
+            "family_name": "Hedges  Jr",
+            "preferred_name": "Mike   ",
+            "email": "michael.hedges@example.edu",
+        },
+    )
+    assert r.status_code == 201, r.text
+    p = admin.get(f"/api/v1/people/{r.json()['id']}").json()
+    assert (p["given_name"], p["family_name"], p["preferred_name"]) == (
+        "Michael J.",
+        "Hedges Jr",
+        "Mike",
+    )
+    assert p["middle_name"] is None
+    p = admin.patch(f"/api/v1/people/{p['id']}", json={"given_name": "Michael  ", "preferred_name": " "}).json()
+    assert p["given_name"] == "Michael" and p["preferred_name"] is None
+
+
+def test_photo_upload_warns_when_small(admin, tmp_path_factory):
+    """A photo under the sharpness threshold is stored but the upload answers
+    with a warning so the member can pick a better one (issue #205)."""
+    os.environ["PHOTOS_DIR"] = str(tmp_path_factory.mktemp("small-photos"))
+    from io import BytesIO
+
+    from PIL import Image
+
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+    pid = admin.post(
+        "/api/v1/people/register",
+        json={"given_name": "Tiny", "family_name": "Picture", "email": "tiny.picture@example.edu"},
+    ).json()["id"]
+
+    def upload(size: int):
+        buf = BytesIO()
+        Image.new("RGB", (size, size // 2), "red").save(buf, format="PNG")
+        r = admin.post(
+            f"/api/v1/people/{pid}/photo", files={"file": ("me.png", buf.getvalue(), "image/png")}
+        )
+        assert r.status_code == 201, r.text
+        return r.json()
+
+    small = upload(200)
+    assert small["photo_file"] and "200px" in small["warning"]
+    assert upload(800)["warning"] is None
 
 
 def test_talk_and_event_links_must_be_http(admin):

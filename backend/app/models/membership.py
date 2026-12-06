@@ -323,6 +323,43 @@ class CollabRole(TimestampedBase):
     working_group = relationship("WorkingGroup")
     institution = relationship("Institution")
 
+    @property
+    def title(self) -> str:
+        """Printed title of the position ("Accelerator Representative",
+        "Deputy Outreach Coordinator", "Target Lead"); mirrors
+        collabRoleLabel in frontend/src/constants.ts."""
+        return position_title(self.role, self.detail)
+
+
+# Printed titles of the positions whose qualifier lands in the title, and of
+# the fixed ones. Mirrors COLLAB_ROLES in frontend/src/constants.ts.
+POSITION_TEMPLATES = {
+    CollabRoleType.representative: "{detail} Representative",
+    CollabRoleType.deputy_representative: "Deputy {detail} Representative",
+    CollabRoleType.coordinator: "{detail} Coordinator",
+    CollabRoleType.deputy_coordinator: "Deputy {detail} Coordinator",
+    CollabRoleType.area_lead: "{detail} Lead",
+    CollabRoleType.other: "{detail}",
+}
+POSITION_LABELS = {
+    CollabRoleType.chair: "Chair",
+    CollabRoleType.vice_chair: "Vice Chair",
+    CollabRoleType.lsg_member: "Leadership Strategy Group",
+    CollabRoleType.ib_rep: "Institutional Board Representative",
+    CollabRoleType.admin_contact: "Administrative Institutional Contact",
+    CollabRoleType.wg_coordinator: "Working Group Coordinator",
+    CollabRoleType.speakers_comm: "Speakers Committee",
+    CollabRoleType.pub_chair: "Publications Committee Chair",
+    CollabRoleType.secretary: "Secretary",
+}
+
+
+def position_title(role: CollabRoleType, detail: str | None) -> str:
+    template = POSITION_TEMPLATES.get(role)
+    if template and detail:
+        return template.format(detail=detail)
+    return POSITION_LABELS.get(role, detail or role.value)
+
 
 class MembershipEvent(TimestampedBase):
     """Append-only audit of membership status transitions."""

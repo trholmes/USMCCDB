@@ -217,8 +217,10 @@ export default function PersonPage() {
   const uploadPhoto = async (file: File | undefined) => {
     if (!file || !person) return
     try {
-      await uploadFile(`/people/${person.id}/photo`, file)
+      const res = await uploadFile<{ warning?: string | null }>(`/people/${person.id}/photo`, file)
       notifications.show({ message: 'Photo updated' })
+      // Too small to look sharp on the public People page (issue #205).
+      if (res.warning) notifications.show({ color: 'yellow', message: res.warning, autoClose: 10000 })
       load()
     } catch (err: any) {
       notifications.show({ color: 'red', message: err.message })

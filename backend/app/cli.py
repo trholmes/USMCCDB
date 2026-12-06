@@ -786,6 +786,43 @@ def seed_demo():
         )
 
 
+@cli.command()
+def list_low_res_photos(
+    min_edge: int | None = typer.Option(
+        None,
+        help="Longest side, in pixels, below which a photo is listed "
+        "(default: the upload warning threshold)",
+    ),
+):
+    """List active members whose stored photo is too small to look sharp on
+    the public People page (issue #205), smallest first and with their
+    email, so the office can ask them for a better one."""
+    from app.config import get_settings
+    from app.services import photos as photo_service
+
+    threshold = min_edge or photo_service.MIN_SHARP_EDGE
+    photos = Path(get_settings().photos_dir)
+    rows: list[tuple[int, str]] = []
+    with SessionLocal() as db:
+        people = db.execute(
+            select(Person)
+            .where(Person.photo_file.is_not(None), Person.status == MemberStatus.active)
+            .order_by(Person.family_name, Person.given_name)
+        ).scalars()
+        for person in people:
+            path = photos / person.photo_file
+            if not path.is_file():
+                continue
+            edge = photo_service.longest_edge(path.read_bytes())
+            if edge < threshold:
+                listed = "listed" if person.public_listing_consent else "not listed"
+                rows.append((edge, f"{person.display_name} <{person.email}>  ({listed})"))
+    rows.sort()
+    for edge, line in rows:
+        typer.echo(f"{edge:5d}px  {line}")
+    typer.echo(f"{len(rows)} photo(s) under {threshold}px on the longest side")
+
+
 # --- Direct xlsx imports (match the USMCC Google-form exports) -----------------
 
 ORCID_RE = re.compile(r"(\d{4}-\d{4}-\d{4}-\d{3}[\dX])")
@@ -900,7 +937,10 @@ def import_members_xlsx(
     Area(s) of Expertise, percent of research time, and — when present — the
     "Public" column, whose opt-out selections carry over to
     public_listing_consent so imported accounts keep the choice they made
-    on the old system (issue #173)."""
+    on the old system (issue #173). A Position the importer can't map to a
+    career stage becomes the member's professional title (if they have
+    none yet), so re-running the import backfills the titles an earlier
+    import dropped (issue #205)."""
     import openpyxl
 
     from app.routers.people import _current_institution_is_us, _voting_eligible
@@ -952,13 +992,16 @@ def import_members_xlsx(
                     skipped += 1
                 continue
             middle = str(row[c_middle] or "").strip()
+            # Collapse stray double spaces inside the cells (issue #205).
+            first, middle, last = (" ".join(v.split()) for v in (first, middle, last))
             given = f"{first} {middle}".strip() if middle else first
             # A blank voting answer is NOT a voting request — only an explicit
             # answer other than "non-voting" asks for the flag (issue #58).
             voting_answer = str(row[c_voting] or "").strip().lower()
             wants_voting = bool(voting_answer) and "non-voting" not in voting_answer
             orcid = _clean_orcid(row[c_orcid])
-            stage = _career_stage(str(row[c_position] or ""))
+            position = " ".join(str(row[c_position] or "").split())
+            stage = _career_stage(position)
             research_areas, expertise = _split_expertise(str(row[c_expertise] or ""))
             percent = _percent_time(row[c_percent]) if c_percent is not None else None
             ts = row[c_ts]
@@ -1006,6 +1049,13 @@ def import_members_xlsx(
                 if percent is not None:
                     person.usmcc_percent = percent
                 updated += 1
+            # A position the form doesn't map to a career stage ("FNAL
+            # emeritus", "Executive Vice President") is kept as the member's
+            # professional title so the public page can show it instead of
+            # "Other" (issue #205). A title the member already set wins, so a
+            # re-import backfills blanks without overwriting anyone's edit.
+            if stage == CareerStage.other and position and not person.professional_title:
+                person.professional_title = position[:200]
             _ensure_activation_event(db, person, start)
 
             # Carry the old system's public-listing selection over: an

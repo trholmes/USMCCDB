@@ -258,15 +258,7 @@ POSITION_ONLY_ROLES = (UserRole.leadership, UserRole.speakers_committee)
 
 
 def _position_title(role: CollabRole) -> str:
-    if role.role == CollabRoleType.representative:
-        return f"{role.detail} Representative"
-    if role.role == CollabRoleType.deputy_representative:
-        return f"Deputy {role.detail} Representative"
-    return {
-        CollabRoleType.chair: "Chair",
-        CollabRoleType.vice_chair: "Vice Chair",
-        CollabRoleType.speakers_comm: "Speakers Committee",
-    }.get(role.role, role.detail or role.role.value)
+    return role.title
 
 
 def _role_suggestions(db: Session, today) -> list[RoleSuggestionAlert]:
