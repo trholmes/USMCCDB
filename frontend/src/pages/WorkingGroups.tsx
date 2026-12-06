@@ -15,6 +15,7 @@ import type { CollabRole, PersonSummary, WGMember, WorkingGroup } from '../api/t
 import { useSession } from '../auth/SessionContext'
 import PersonSelect from '../components/PersonSelect'
 import WorkingGroupModal from '../components/WorkingGroupModal'
+import { AreaBadges } from '../components/AreaBadge'
 import { SortableTh, useSortable, type Accessors } from '../components/sortable'
 import { REPRESENTATIVE_AREAS, splitList } from '../constants'
 import { coordinatorChangeEmails, useEmailConfirm } from '../emailWarnings'
@@ -270,13 +271,7 @@ export default function WorkingGroupsPage() {
                 </Group>
               </Table.Td>
               <Table.Td>
-                <Group gap="xs">
-                  {splitList(wg.areas).map((area) => (
-                    <Badge key={area} variant="light" color="grape">
-                      {area}
-                    </Badge>
-                  ))}
-                </Group>
+                <AreaBadges areas={wg.areas} />
               </Table.Td>
               <Table.Td>{wg.member_count}</Table.Td>
               <Table.Td ta="right">
