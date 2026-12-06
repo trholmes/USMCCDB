@@ -216,7 +216,11 @@ instance:
    The importer understands the USMCC registration form export (names,
    affiliations, ORCID, position, voting status, expertise) and opens an
    authorship period for each voting member (`--no-authors-from-voting` to
-   disable). Institutions are created from the free-text "Primary
+   disable). A position the form doesn't map to a career stage ("FNAL
+   emeritus") is kept as the member's professional title, which the public
+   People page shows in place of "Other"; re-running the import fills in
+   titles for members who have none yet without touching anyone's own
+   edits. Institutions are created from the free-text "Primary
    Affiliation" answers as minimal rows **held inactive for office review** —
    they have a name but no short name, ROR id, author-list address, or
    coordinates yet. The next two steps fill those in.
@@ -307,7 +311,8 @@ selection they made on the old system.
 #### Public website feed
 
 `GET /api/v1/people/public` (no sign-in) lists the active members who
-consented to public listing — name, career stage, research areas, current
+consented to public listing — name, career stage, professional title (shown
+by the page where the career stage is "other"), research areas, current
 institution, ORCID iD — and `GET /api/v1/people/public/{id}/photo` serves
 their photo under the same consent. `GET /api/v1/people/public/stats`
 returns anonymous aggregate counts over **all** active members (career
@@ -317,9 +322,26 @@ repository) rebuilds the public People page from these feeds, so opt-outs
 are enforced at the source while the page's charts still reflect the whole
 collaboration.
 
+`GET /api/v1/people/public/leadership` (no sign-in) lists the current
+leadership positions for the website's org chart: the printed title
+("Accelerator Representative"), the raw role and qualifier, the working
+group or institution the position is scoped to, its dates, and the holder's
+name, current institution and whether the public photo endpoint serves
+their photo. Holding a collaboration office is public record, so every
+active member in a current position is listed; the photo still follows the
+member's public-listing consent. Administrative Institutional Contacts are
+not listed. Positions are ordered chair first, then by role, qualifier and
+holder's name.
+
+Photos under 600 px on the longest side look blurry on the People page: an
+upload that small gets a warning, and
+`docker compose exec backend python -m app.cli list-low-res-photos` lists
+the active members whose stored photo is under that size, with their
+email, so the office can ask for a better one.
+
 The website repository rebuilds that page nightly on its own (its
 `update-people` GitHub Actions workflow). For same-day updates — a new
-member approved, a profile or photo changed — set `WEBSITE_REPO`
+member approved, a profile, photo or leadership position changed — set `WEBSITE_REPO`
 (e.g. `lawrenceleejr/usmccwebsite`) and `WEBSITE_DISPATCH_TOKEN` in `.env`:
 the backend then pokes that repository (a GitHub `repository_dispatch`
 event, type `membership-updated`) whenever listed data changes, and the

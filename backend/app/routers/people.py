@@ -24,6 +24,8 @@ from app.models import (
     Affiliation,
     AuthorPeriod,
     CareerStage,
+    CollabRole,
+    CollabRoleType,
     Institution,
     MembershipEvent,
     MemberStatus,
@@ -32,7 +34,7 @@ from app.models import (
     UserRole,
     WorkingGroupMember,
 )
-from app.models.membership import RESEARCH_AREAS
+from app.models.membership import PUBLIC_POSITION_ROLES, RESEARCH_AREAS
 from app.schemas.membership import (
     AffiliationCreate,
     AffiliationOut,
@@ -44,13 +46,16 @@ from app.schemas.membership import (
     SecondaryAffiliationAdd,
     InstitutionRef,
     LabelCount,
+    LeadershipPositionPublic,
     MembershipEventOut,
     MemberStats,
     PersonRegistration,
     PersonOut,
     PersonPublic,
+    PersonPublicRef,
     PersonPublicStats,
     PersonSummary,
+    PhotoUploadOut,
     PersonUpdate,
     RegistrationAck,
     StatusChange,
@@ -448,6 +453,7 @@ def list_people_public(db: Session = Depends(get_db)) -> list[PersonPublic]:
                 id=p.id,
                 name=p.display_name,
                 career_stage=p.career_stage,
+                professional_title=p.professional_title,
                 research_areas=p.research_areas,
                 institution=inst.name if inst is not None else None,
                 institution_short=(inst.short_name or inst.name) if inst is not None else None,
@@ -456,6 +462,75 @@ def list_people_public(db: Session = Depends(get_db)) -> list[PersonPublic]:
             )
         )
     return out
+
+
+def _public_ref(p: Person) -> PersonPublicRef:
+    primary = next((a for a in p.affiliations if a.is_primary and a.end_date is None), None)
+    inst = primary.institution if primary is not None else None
+    return PersonPublicRef(
+        id=p.id,
+        name=p.display_name,
+        institution=inst.name if inst is not None else None,
+        institution_short=(inst.short_name or inst.name) if inst is not None else None,
+        # The photo endpoint serves only with public-listing consent.
+        has_photo=bool(p.photo_file and p.public_listing_consent),
+    )
+
+
+@router.get("/public/leadership")
+def list_leadership_public(db: Session = Depends(get_db)) -> list[LeadershipPositionPublic]:
+    """Unauthenticated: the collaboration's current leadership positions and
+    their holders, for the muoncollider.us org chart (issue #204). Holding a
+    collaboration office is public record, so every active member in a
+    current position is listed by name and institution; their photo is
+    served by GET /people/public/{id}/photo only with their public-listing
+    consent (has_photo says whether it will be). Administrative
+    Institutional Contacts are not an office and are left out. Ordered by
+    role (chair first), then qualifier, then holder's name."""
+    today = date.today()
+    stmt = (
+        select(CollabRole)
+        .join(Person, Person.id == CollabRole.person_id)
+        .options(
+            selectinload(CollabRole.person)
+            .selectinload(Person.affiliations)
+            .selectinload(Affiliation.institution),
+            selectinload(CollabRole.working_group),
+            selectinload(CollabRole.institution),
+        )
+        .where(
+            Person.status == MemberStatus.active,
+            CollabRole.role.in_(PUBLIC_POSITION_ROLES),
+            CollabRole.start_date <= today,
+            or_(CollabRole.end_date.is_(None), CollabRole.end_date >= today),
+        )
+    )
+    rank = {r: i for i, r in enumerate(CollabRoleType)}
+    roles = sorted(
+        db.execute(stmt).scalars().unique().all(),
+        key=lambda r: (
+            rank[r.role],
+            r.detail or "",
+            r.working_group.name if r.working_group else "",
+            r.person.family_name,
+            r.person.given_name,
+        ),
+    )
+    return [
+        LeadershipPositionPublic(
+            id=r.id,
+            role=r.role,
+            detail=r.detail,
+            title=r.title,
+            working_group=r.working_group.name if r.working_group else None,
+            working_group_slug=r.working_group.slug if r.working_group else None,
+            institution=r.institution.name if r.institution else None,
+            start_date=r.start_date,
+            end_date=r.end_date,
+            person=_public_ref(r.person),
+        )
+        for r in roles
+    ]
 
 
 @router.get("/public/stats")
@@ -841,7 +916,7 @@ async def upload_photo(
     background: BackgroundTasks,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-) -> PersonSummary:
+) -> PhotoUploadOut:
     person = _get_person(db, person_id)
     _require_self_or_office(user, person_id, "upload a photo for")
     if (file.content_type or "") not in PHOTO_TYPES:
@@ -858,16 +933,24 @@ async def upload_photo(
     content = b"".join(chunks)
     if not _photo_signature_ok(file.content_type or "", content[:16]):
         raise HTTPException(422, "File content does not match the declared image type")
-    _store_photo(person, content)
+    stored = _store_photo(person, content)
     db.commit()
     db.refresh(person)
     website.queue(background)
-    return PersonSummary.model_validate(person)
+    out = PhotoUploadOut.model_validate(person)
+    edge = photo_service.longest_edge(stored)
+    if edge < photo_service.MIN_SHARP_EDGE:
+        out.warning = (
+            f"This photo is only {edge}px on its longest side and will look "
+            f"blurry on the public People page; a photo of at least "
+            f"{photo_service.MIN_SHARP_EDGE}px is recommended."
+        )
+    return out
 
 
-def _store_photo(person: Person, content: bytes) -> None:
+def _store_photo(person: Person, content: bytes) -> bytes:
     """Normalize and write a person's photo, replacing any previous file.
-    Sets person.photo_file; the caller commits."""
+    Sets person.photo_file and returns the stored bytes; the caller commits."""
     # Normalize on the way in: uniform format, bounded size, metadata (incl.
     # EXIF GPS) stripped (issue #137).
     try:
@@ -883,6 +966,7 @@ def _store_photo(person: Person, content: bytes) -> None:
     person.photo_file = name
     if old and old != name and (photos / old).is_file():
         (photos / old).unlink()
+    return content
 
 
 def _decode_registration_photo(data_url: str) -> bytes:

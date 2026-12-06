@@ -79,6 +79,12 @@ class CollabRoleType(str, enum.Enum):
     other = "other"  # anything not covered — detail carries the full title
 
 
+# Positions on the public org chart (GET /people/public/leadership, issue
+# #204): every leadership position except the Administrative Institutional
+# Contact, an institutional bookkeeping role rather than a collaboration
+# office.
+PUBLIC_POSITION_ROLES = tuple(r for r in CollabRoleType if r != CollabRoleType.admin_contact)
+
 # Roles whose title is only meaningful with a qualifier ("Accelerator"
 # Representative, "Outreach" Coordinator, …) — collab_roles.detail is
 # required for these. Mirrored in frontend/src/constants.ts.
@@ -322,6 +328,43 @@ class CollabRole(TimestampedBase):
     person = relationship("Person", back_populates="collab_roles")
     working_group = relationship("WorkingGroup")
     institution = relationship("Institution")
+
+    @property
+    def title(self) -> str:
+        """Printed title of the position ("Accelerator Representative",
+        "Deputy Outreach Coordinator", "Target Lead"); mirrors
+        collabRoleLabel in frontend/src/constants.ts."""
+        return position_title(self.role, self.detail)
+
+
+# Printed titles of the positions whose qualifier lands in the title, and of
+# the fixed ones. Mirrors COLLAB_ROLES in frontend/src/constants.ts.
+POSITION_TEMPLATES = {
+    CollabRoleType.representative: "{detail} Representative",
+    CollabRoleType.deputy_representative: "Deputy {detail} Representative",
+    CollabRoleType.coordinator: "{detail} Coordinator",
+    CollabRoleType.deputy_coordinator: "Deputy {detail} Coordinator",
+    CollabRoleType.area_lead: "{detail} Lead",
+    CollabRoleType.other: "{detail}",
+}
+POSITION_LABELS = {
+    CollabRoleType.chair: "Chair",
+    CollabRoleType.vice_chair: "Vice Chair",
+    CollabRoleType.lsg_member: "Leadership Strategy Group",
+    CollabRoleType.ib_rep: "Institutional Board Representative",
+    CollabRoleType.admin_contact: "Administrative Institutional Contact",
+    CollabRoleType.wg_coordinator: "Working Group Coordinator",
+    CollabRoleType.speakers_comm: "Speakers Committee",
+    CollabRoleType.pub_chair: "Publications Committee Chair",
+    CollabRoleType.secretary: "Secretary",
+}
+
+
+def position_title(role: CollabRoleType, detail: str | None) -> str:
+    template = POSITION_TEMPLATES.get(role)
+    if template and detail:
+        return template.format(detail=detail)
+    return POSITION_LABELS.get(role, detail or role.value)
 
 
 class MembershipEvent(TimestampedBase):

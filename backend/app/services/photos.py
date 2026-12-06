@@ -16,6 +16,10 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 MAX_EDGE = 1024
 WEBP_QUALITY = 85
 EXT = ".webp"
+# Below this longest edge a photo looks blurry on the public People page
+# (issue #205): uploads under it get a warning, and the list-low-res-photos
+# command finds stored ones.
+MIN_SHARP_EDGE = 600
 
 
 class InvalidImageError(ValueError):
@@ -42,3 +46,13 @@ def optimize(content: bytes) -> bytes:
     except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError) as exc:
         raise InvalidImageError(str(exc)) from exc
     return out.getvalue()
+
+
+def longest_edge(content: bytes) -> int:
+    """Longest side of a stored (already optimized) photo, in pixels; 0 if
+    the bytes can't be read."""
+    try:
+        with Image.open(BytesIO(content)) as img:
+            return max(img.size)
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError):
+        return 0

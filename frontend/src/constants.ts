@@ -3,13 +3,22 @@
 
 export const CAREER_STAGES = [
   { value: 'faculty', label: 'Faculty' },
-  { value: 'staff', label: 'Lab / research scientist' },
+  { value: 'staff', label: 'Lab Scientist' },
   { value: 'postdoc', label: 'Postdoc' },
-  { value: 'grad', label: 'Graduate student' },
-  { value: 'undergrad', label: 'Undergraduate' },
+  { value: 'grad', label: 'Graduate Student' },
+  { value: 'undergrad', label: 'Undergraduate Student' },
   { value: 'engineer', label: 'Engineer' },
   { value: 'other', label: 'Other' },
 ]
+
+// The Position choices on the registration form, in the order and with the
+// labels of the old registration form (issue #205). Picking "Other" reveals
+// a free-text box whose answer is stored as the professional title; the
+// office can still assign the remaining career stages (engineer, …). Labels
+// come from CAREER_STAGES so a position reads the same on the profile.
+export const REGISTRATION_POSITIONS = ['undergrad', 'grad', 'postdoc', 'faculty', 'staff', 'other'].map(
+  (value) => CAREER_STAGES.find((s) => s.value === value)!,
+)
 
 // Display label for a career stage value (falls back to the raw value for
 // anything unknown, and '' for missing history).

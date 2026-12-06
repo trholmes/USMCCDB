@@ -9,6 +9,7 @@ from app.models import CollabRole, CollabRoleType, Person, User, WorkingGroup, W
 from app.models.membership import (
     AREA_CONSTRAINED_ROLES,
     DETAIL_REQUIRED_ROLES,
+    PUBLIC_POSITION_ROLES,
     REPRESENTATIVE_AREAS,
 )
 from app.schemas.membership import (
@@ -22,7 +23,7 @@ from app.schemas.membership import (
     WorkingGroupOut,
     WorkingGroupUpdate,
 )
-from app.services import notifications
+from app.services import notifications, website
 from app.security import (
     can_manage_working_groups,
     get_current_user,
@@ -205,6 +206,18 @@ def _require_collab_role_editor(user: User, role: CollabRoleType) -> None:
     raise HTTPException(403, "Insufficient permissions")
 
 
+def _is_current(role: CollabRole, today: date) -> bool:
+    return role.start_date <= today and (role.end_date is None or role.end_date >= today)
+
+
+def _poke_website_if_shown(background: BackgroundTasks, role: CollabRole, shown: bool) -> None:
+    """The public leadership feed (issue #204) changed only if the position
+    is one the org chart shows and is — or just was — current; anything
+    else (administrative contacts, long-ended terms) rebuilds nothing."""
+    if role.role in PUBLIC_POSITION_ROLES and shown:
+        website.queue(background)
+
+
 @router.get("/collab-roles")
 def list_collab_roles(
     db: Session = Depends(get_db),
@@ -290,6 +303,7 @@ def create_collab_role(
             )
     db.commit()
     db.refresh(role)
+    _poke_website_if_shown(background, role, _is_current(role, date.today()))
     return CollabRoleOut.model_validate(role)
 
 
@@ -313,12 +327,14 @@ def update_collab_role(
         raise HTTPException(422, f"{role.role.value} role requires detail")
     if "detail" in updates:
         updates["detail"] = _normalize_area(role.role, updates["detail"])
-    was_open = role.end_date is None or role.end_date >= date.today()
+    today = date.today()
+    was_open = role.end_date is None or role.end_date >= today
+    was_shown = _is_current(role, today)
     for field, value in updates.items():
         setattr(role, field, value)
     # Closing a coordinator's term (end date set to today or earlier) tells the
     # leadership and the person, like a removal (issue #166).
-    now_open = role.end_date is None or role.end_date >= date.today()
+    now_open = role.end_date is None or role.end_date >= today
     if role.role == CollabRoleType.wg_coordinator and was_open and not now_open:
         notifications.queue(
             background,
@@ -328,6 +344,7 @@ def update_collab_role(
         )
     db.commit()
     db.refresh(role)
+    _poke_website_if_shown(background, role, was_shown or _is_current(role, today))
     return CollabRoleOut.model_validate(role)
 
 
@@ -349,5 +366,7 @@ def delete_collab_role(
             background,
             notifications.wg_coordinator_changed(db, role.person, role.working_group, "removed", user),
         )
+    shown = _is_current(role, date.today())
     db.delete(role)
     db.commit()
+    _poke_website_if_shown(background, role, shown)

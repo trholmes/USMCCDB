@@ -214,11 +214,28 @@ class AuthorPeriodOut(ORMModel):
     signing_name: str | None
 
 
+NAME_FIELDS = ("given_name", "middle_name", "family_name", "preferred_name")
+
+
+def squash_whitespace(v: str | None) -> str | None:
+    """Collapse runs of whitespace inside a name to one space and trim the
+    ends ("Michael  Hedges" → "Michael Hedges", issue #205). Blank becomes
+    None: optional names clear, required ones fail validation."""
+    if v is None:
+        return None
+    return " ".join(v.split()) or None
+
+
 class PersonRegistration(BaseModel):
     given_name: str = Field(min_length=1, max_length=120)
     middle_name: str | None = Field(default=None, max_length=120)
     family_name: str = Field(min_length=1, max_length=120)
     preferred_name: str | None = None
+
+    @field_validator(*NAME_FIELDS, mode="before")
+    @classmethod
+    def _squash_names(cls, v):
+        return squash_whitespace(v) if isinstance(v, str) else v
     email: EmailStr
     # No orcid field: an ORCID iD reaches a person record only through an
     # authenticated ORCID sign-in or office entry — a self-asserted iD on the
@@ -272,6 +289,11 @@ class PersonUpdate(BaseModel):
     middle_name: str | None = Field(default=None, max_length=120)
     family_name: str | None = None
     preferred_name: str | None = None
+
+    @field_validator(*NAME_FIELDS, mode="before")
+    @classmethod
+    def _squash_names(cls, v):
+        return squash_whitespace(v) if isinstance(v, str) else v
     email: EmailStr | None = None
     orcid: str | None = Field(default=None, pattern=ORCID_RE)
     career_stage: CareerStage | None = None
@@ -374,6 +396,13 @@ class PersonSummary(ORMModel):
     affiliation_end: date | None = None
 
 
+class PhotoUploadOut(PersonSummary):
+    """Response to a photo upload: the person, plus a warning when the photo
+    is too small to look sharp on the public People page (issue #205)."""
+
+    warning: str | None = None
+
+
 class PersonPublic(BaseModel):
     """A member on the public muoncollider.us/people page (issue #173).
     Only active members who gave public-listing consent appear, and only
@@ -383,6 +412,10 @@ class PersonPublic(BaseModel):
     id: int
     name: str
     career_stage: CareerStage
+    # The member's own position text (charter professional title). The page
+    # shows it where the career stage is `other` (issue #205), so emeriti and
+    # the like read as "FNAL emeritus" instead of "Other".
+    professional_title: str | None = None
     research_areas: str | None = None
     # Current primary institution; the page groups members by it.
     institution: str | None = None
@@ -390,6 +423,36 @@ class PersonPublic(BaseModel):
     orcid: str | None = None
     # Whether GET /people/public/{id}/photo will serve a photo.
     has_photo: bool = False
+
+
+class PersonPublicRef(BaseModel):
+    """The holder of a public leadership position (issue #204): name and
+    current primary institution, plus whether the public photo endpoint
+    serves their photo (it does only with public-listing consent)."""
+
+    id: int
+    name: str
+    institution: str | None = None
+    institution_short: str | None = None
+    has_photo: bool = False
+
+
+class LeadershipPositionPublic(BaseModel):
+    """One current leadership position for the muoncollider.us org chart
+    (issue #204): the printed title ("Accelerator Representative"), the raw
+    role and qualifier for tools that group by them, the working group or
+    institution the position is scoped to, and its holder."""
+
+    id: int
+    role: CollabRoleType
+    detail: str | None = None
+    title: str
+    working_group: str | None = None
+    working_group_slug: str | None = None
+    institution: str | None = None
+    start_date: date
+    end_date: date | None = None
+    person: PersonPublicRef
 
 
 class PersonPublicStats(BaseModel):
