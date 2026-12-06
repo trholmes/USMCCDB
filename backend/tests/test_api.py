@@ -6288,9 +6288,9 @@ def test_name_whitespace_is_squashed(admin):
 
 
 def test_public_photo_is_served_at_website_size(admin, tmp_path_factory):
-    """The public endpoint serves a copy capped at 800px (the website's own
-    ceiling for card photos), cached beside the original and dropped with
-    it; members signed in still get the full stored photo (issue #205)."""
+    """The public endpoint serves a copy capped at 600px (what the website's
+    cards render), cached beside the original and dropped with it; members
+    signed in still get the full stored photo (issue #205)."""
     photos = tmp_path_factory.mktemp("sized-photos")
     os.environ["PHOTOS_DIR"] = str(photos)
     from io import BytesIO
@@ -6320,7 +6320,7 @@ def test_public_photo_is_served_at_website_size(admin, tmp_path_factory):
     first = upload(1000, "blue")
     anon = TestClient(app)
     public = Image.open(BytesIO(anon.get(f"/api/v1/people/public/{pid}/photo").content))
-    assert public.size == (800, 800) and public.format == "WEBP"
+    assert public.size == (600, 600) and public.format == "WEBP"
     full = Image.open(BytesIO(admin.get(f"/api/v1/people/{pid}/photo").content))
     assert full.size == (1000, 1000)
     variant = photos / photo_service.PUBLIC_SUBDIR / first
@@ -6328,10 +6328,10 @@ def test_public_photo_is_served_at_website_size(admin, tmp_path_factory):
 
     # Replacing the photo drops the old derivative; a small original is
     # served as it is, without a derivative.
-    second = upload(700, "red")
+    second = upload(400, "red")
     assert not variant.is_file() and not (photos / first).is_file()
     public = Image.open(BytesIO(anon.get(f"/api/v1/people/public/{pid}/photo").content))
-    assert public.size == (700, 700)
+    assert public.size == (400, 400)
     assert not (photos / photo_service.PUBLIC_SUBDIR / second).is_file()
 
     # Removing the photo removes both files.

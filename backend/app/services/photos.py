@@ -21,13 +21,12 @@ EXT = ".webp"
 # (issue #205): uploads under it get a warning, and the list-low-res-photos
 # command finds stored ones.
 MIN_SHARP_EDGE = 600
-# The public People page never renders a card photo wider than 800px (its
-# card template downsizes every photo to that at build time), so the public
-# photo endpoint serves a derivative capped at this edge instead of the full
-# stored file.
+# The public People page only ever renders a card photo 600px wide (the
+# website resizes to that at build time), so the public photo endpoint
+# serves a derivative capped at this edge instead of the full stored file.
 # Derivatives live in a subdirectory of the photos volume under the same
 # file name, made on first request and dropped with the original.
-PUBLIC_EDGE = 800
+PUBLIC_EDGE = 600
 PUBLIC_SUBDIR = "public"
 
 
