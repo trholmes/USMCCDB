@@ -2,20 +2,13 @@ import { Button, Group, Modal, Slider, Stack, Text } from '@mantine/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 // Square crop of a member photo before upload. The picked image can be
-// dragged and zoomed inside a square viewport, with two guides for where the
-// photo is seen: a circle for the round avatars used across this app, and a
-// horizontal band for the muoncollider.us People page, whose member cards
-// show the photo as a full-width strip of fixed height (cover-scaled and
-// centred), so only the middle of the square survives there. The result is
-// a square JPEG with the longest edge capped at `maxEdge`.
+// dragged and zoomed inside a square viewport; a circle overlay shows the
+// part visible in the round avatars used across this app. The result is a
+// square JPEG with the longest edge capped at `maxEdge`.
 
 const VIEWPORT = 320
 const MAX_ZOOM = 4
 const JPEG_QUALITY = 0.92
-// Fraction of the square's height the website card shows: its strip is
-// 120px tall on cards about 260px wide (the four-column layout), the
-// tightest of the layouts in use.
-const WEBSITE_BAND = 120 / 260
 
 interface Props {
   file: File | null
@@ -187,9 +180,8 @@ export default function PhotoCropModal({ file, maxEdge = 1024, onCancel, onDone 
     <Modal opened={!!file} onClose={onCancel} title="Crop your photo" centered size="auto">
       <Stack align="center" gap="sm">
         <Text size="sm" c="dimmed" ta="center" maw={VIEWPORT}>
-          Drag to reposition and use the slider (or scroll) to zoom. The circle is how the photo
-          appears next to your name here; the band between the dashed lines is what the
-          muoncollider.us People page shows, so keep your face inside both.
+          Drag to reposition and use the slider (or scroll) to zoom. The circle shows how the
+          photo appears next to your name.
         </Text>
         <div
           style={{
@@ -219,37 +211,11 @@ export default function PhotoCropModal({ file, maxEdge = 1024, onCancel, onDone 
               position: 'absolute',
               inset: 0,
               borderRadius: '50%',
-              boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.4)',
+              boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.5)',
               border: '2px solid rgba(255, 255, 255, 0.9)',
               pointerEvents: 'none',
             }}
           />
-          {/* The website card's strip: the middle band of the square. */}
-          <div
-            style={{
-              position: 'absolute',
-              left: 0,
-              right: 0,
-              top: `${((1 - WEBSITE_BAND) / 2) * 100}%`,
-              height: `${WEBSITE_BAND * 100}%`,
-              borderTop: '2px dashed rgba(255, 220, 0, 0.95)',
-              borderBottom: '2px dashed rgba(255, 220, 0, 0.95)',
-              pointerEvents: 'none',
-            }}
-          >
-            <span
-              style={{
-                position: 'absolute',
-                right: 4,
-                bottom: 2,
-                fontSize: 10,
-                color: 'rgba(255, 220, 0, 0.95)',
-                textShadow: '0 0 2px #000',
-              }}
-            >
-              website card
-            </span>
-          </div>
           {!source && !error && (
             <Text
               size="sm"
