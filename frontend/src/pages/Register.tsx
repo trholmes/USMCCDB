@@ -26,7 +26,8 @@ import { api } from '../api/client'
 import { useSession } from '../auth/SessionContext'
 import { joinList, REGISTRATION_POSITIONS, RESEARCH_AREAS, STUDENT_STAGES } from '../constants'
 import { PublicListingChoice } from '../components/PublicListingChoice'
-import { ACCEPTED_PHOTO_TYPES, preparePhoto } from '../photos'
+import PhotoCropModal from '../components/PhotoCropModal'
+import { ACCEPTED_PHOTO_TYPES, PHOTO_EDGE, blobToDataUrl } from '../photos'
 
 interface AuthConfig {
   orcid_enabled: boolean
@@ -85,7 +86,9 @@ export default function RegisterPage() {
   // "Too uncertain to estimate" for the research-time question: an answer is
   // required, but this checkbox satisfies it (submits a null percentage).
   const [percentUncertain, setPercentUncertain] = useState(false)
-  // Optional photo, downsized client-side and sent inline (issue #165).
+  // Optional photo, cropped to a square client-side and sent inline
+  // (issue #165). cropFile is the picked file while the crop dialog is open.
+  const [cropFile, setCropFile] = useState<File | null>(null)
   const [photoFile, setPhotoFile] = useState<File | null>(null)
   const [photo, setPhoto] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -110,14 +113,20 @@ export default function RegisterPage() {
   const [claimBusy, setClaimBusy] = useState(false)
   const [claimSent, setClaimSent] = useState(false)
 
-  const pickPhoto = async (file: File | null) => {
-    setPhotoFile(file)
+  const pickPhoto = (file: File | null) => {
     if (!file) {
+      setPhotoFile(null)
       setPhoto(null)
       return
     }
+    setCropFile(file) // the crop dialog takes it from here
+  }
+  const cropDone = async (blob: Blob) => {
+    const file = cropFile
+    setCropFile(null)
     try {
-      setPhoto(await preparePhoto(file))
+      setPhoto(await blobToDataUrl(blob))
+      setPhotoFile(file)
     } catch (err: any) {
       setPhotoFile(null)
       setPhoto(null)
@@ -465,6 +474,12 @@ export default function RegisterPage() {
                   }}
                 />
               </div>
+              <PhotoCropModal
+                file={cropFile}
+                maxEdge={PHOTO_EDGE}
+                onCancel={() => setCropFile(null)}
+                onDone={cropDone}
+              />
               <Group align="flex-end" gap="sm" wrap="nowrap">
                 <Avatar src={photo} size={64} radius="xl" />
                 <FileInput
