@@ -6228,9 +6228,33 @@ def test_website_rebuild_dispatch_on_position_change(admin, monkeypatch):
         )
         assert r.status_code == 201, r.text
         rid = r.json()["id"]
+        # Ending the term takes it off the feed (poke); deleting the now
+        # ended position changes nothing on the feed (no poke).
         assert admin.patch(f"/api/v1/collab-roles/{rid}", json={"end_date": "2026-06-30"}).status_code == 200
         assert admin.delete(f"/api/v1/collab-roles/{rid}").status_code == 204
-        assert len(calls) == 3
+        assert len(calls) == 2
+        r = admin.post(
+            "/api/v1/collab-roles", json={"person_id": pid, "role": "secretary", "start_date": "2026-01-01"}
+        )
+        assert admin.delete(f"/api/v1/collab-roles/{r.json()['id']}").status_code == 204
+        assert len(calls) == 4
+        # Positions the feed never shows rebuild nothing: an administrative
+        # contact, and a term that ended long ago.
+        inst = admin.post("/api/v1/institutions", json={"name": "Poke-free U"}).json()
+        r = admin.post(
+            "/api/v1/collab-roles",
+            json={"person_id": pid, "role": "admin_contact", "institution_id": inst["id"],
+                  "start_date": "2026-01-01"},
+        )
+        assert r.status_code == 201, r.text
+        r = admin.post(
+            "/api/v1/collab-roles",
+            json={"person_id": pid, "role": "chair", "start_date": "2020-01-01",
+                  "end_date": "2020-12-31"},
+        )
+        assert r.status_code == 201, r.text
+        assert admin.delete(f"/api/v1/collab-roles/{r.json()['id']}").status_code == 204
+        assert len(calls) == 4
     finally:
         monkeypatch.delenv("WEBSITE_REPO")
         monkeypatch.delenv("WEBSITE_DISPATCH_TOKEN")

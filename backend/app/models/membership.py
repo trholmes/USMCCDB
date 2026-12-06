@@ -79,6 +79,12 @@ class CollabRoleType(str, enum.Enum):
     other = "other"  # anything not covered — detail carries the full title
 
 
+# Positions on the public org chart (GET /people/public/leadership, issue
+# #204): every leadership position except the Administrative Institutional
+# Contact, an institutional bookkeeping role rather than a collaboration
+# office.
+PUBLIC_POSITION_ROLES = tuple(r for r in CollabRoleType if r != CollabRoleType.admin_contact)
+
 # Roles whose title is only meaningful with a qualifier ("Accelerator"
 # Representative, "Outreach" Coordinator, …) — collab_roles.detail is
 # required for these. Mirrored in frontend/src/constants.ts.

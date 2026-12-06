@@ -34,7 +34,7 @@ from app.models import (
     UserRole,
     WorkingGroupMember,
 )
-from app.models.membership import RESEARCH_AREAS
+from app.models.membership import PUBLIC_POSITION_ROLES, RESEARCH_AREAS
 from app.schemas.membership import (
     AffiliationCreate,
     AffiliationOut,
@@ -462,12 +462,6 @@ def list_people_public(db: Session = Depends(get_db)) -> list[PersonPublic]:
             )
         )
     return out
-
-
-# Positions on the public org chart (issue #204): every leadership position
-# except the Administrative Institutional Contact, which is an institutional
-# bookkeeping role rather than a collaboration office.
-PUBLIC_POSITION_ROLES = tuple(r for r in CollabRoleType if r != CollabRoleType.admin_contact)
 
 
 def _public_ref(p: Person) -> PersonPublicRef:
