@@ -293,7 +293,13 @@ export default function PersonPage() {
     !STUDENT_STAGES.includes(form.career_stage) &&
     (currentPrimary?.institution.is_us ?? false)
 
+  const otherPosition = form.career_stage === 'other'
+  const otherPositionMissing = otherPosition && !form.professional_title.trim()
   const save = async () => {
+    if (otherPositionMissing) {
+      notifications.show({ color: 'red', message: 'Please describe the position next to "Other".' })
+      return
+    }
     // PATCH only what changed, so unrelated edits can never clobber fields
     // (e.g. an office save must not silently strip a voting flag).
     const payload: Record<string, unknown> = {}
@@ -875,14 +881,16 @@ export default function PersonPage() {
               value={form.career_stage}
               onChange={(v) => setForm({ ...form, career_stage: v || 'other' })}
             />
-            {form.career_stage === 'other' && (
+            {otherPosition && (
               <TextInput
                 mt={-4}
                 label="Other:"
                 description='The position in your own words, e.g. "Scientist Emeritus".'
+                required
                 maxLength={200}
                 value={form.professional_title}
                 onChange={(e) => setForm({ ...form, professional_title: e.currentTarget.value })}
+                error={otherPositionMissing ? 'Required for "Other"' : undefined}
               />
             )}
             <NumberInput
