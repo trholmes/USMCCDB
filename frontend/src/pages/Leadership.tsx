@@ -18,6 +18,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
 import type { CollabRole, Institution, WorkingGroup } from '../api/types'
+import { AreaBadges } from '../components/AreaBadge'
 import PersonAvatar from '../components/PersonAvatar'
 import PersonSelect from '../components/PersonSelect'
 import RoleDetailInput from '../components/RoleDetailInput'
@@ -105,7 +106,9 @@ function RoleRows({
               )}
             </Table.Td>
             <Table.Td>{r.working_group?.name ?? r.institution?.name ?? '—'}</Table.Td>
-            <Table.Td>{roleAreas(r) ?? '—'}</Table.Td>
+            <Table.Td>
+              <AreaBadges areas={roleAreas(r)} empty="—" />
+            </Table.Td>
             <Table.Td>{r.start_date}</Table.Td>
             <Table.Td>
               {r.end_date === today() ? (

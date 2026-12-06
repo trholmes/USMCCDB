@@ -160,6 +160,15 @@ export const COLLAB_ROLES: CollabRoleDef[] = [
 export const REPRESENTATIVE_AREAS = ['Accelerator', 'Experimental', 'Theory', 'Communications']
 export const AREA_CONSTRAINED_ROLES = ['representative', 'deputy_representative']
 
+// One Mantine colour per area, used by AreaBadge wherever areas are shown so
+// working groups and leadership positions in the same area match visually.
+export const AREA_COLORS: Record<string, string> = {
+  Accelerator: 'blue',
+  Experimental: 'teal',
+  Theory: 'violet',
+  Communications: 'orange',
+}
+
 // Printed title for a role instance ("Accelerator Representative"); falls
 // back to the raw value for anything unknown.
 export const collabRoleLabel = (role: string, detail?: string | null): string => {
