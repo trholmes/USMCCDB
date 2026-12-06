@@ -217,10 +217,10 @@ instance:
    affiliations, ORCID, position, voting status, expertise) and opens an
    authorship period for each voting member (`--no-authors-from-voting` to
    disable). A position the form doesn't map to a career stage ("FNAL
-   emeritus") is kept as the member's professional title, which the public
-   People page shows in place of "Other"; re-running the import fills in
-   titles for members who have none yet without touching anyone's own
-   edits. Institutions are created from the free-text "Primary
+   emeritus") is kept as the text behind the "Other" position, which the
+   public People page shows in place of "Other"; re-running the import fills
+   it in for members who have none yet without touching anyone's own edits.
+   Institutions are created from the free-text "Primary
    Affiliation" answers as minimal rows **held inactive for office review** —
    they have a name but no short name, ROR id, author-list address, or
    coordinates yet. The next two steps fill those in.
@@ -311,8 +311,8 @@ selection they made on the old system.
 #### Public website feed
 
 `GET /api/v1/people/public` (no sign-in) lists the active members who
-consented to public listing — name, career stage, professional title (shown
-by the page where the career stage is "other"), research areas, current
+consented to public listing — name, career stage (with `professional_title`,
+the position in the member's own words, when the stage is "other"), research areas, current
 institution, ORCID iD — and `GET /api/v1/people/public/{id}/photo` serves
 their photo under the same consent, as a copy capped at 600 px (all the
 website's cards render; made on first request, cached in `photos/public/`

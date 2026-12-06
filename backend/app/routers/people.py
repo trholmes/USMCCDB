@@ -112,7 +112,6 @@ SELF_EDITABLE = {
     "email",
     "career_stage",
     "professional_title",
-    "department",
     "usmcc_percent",
     "research_areas",
     "expertise",
@@ -122,11 +121,11 @@ SELF_EDITABLE = {
     "acknowledgement_text",
 }
 # Charter institutional info an Administrative Institutional Contact may keep
-# up to date for people currently at their institution.
+# up to date for people currently at their institution: the position (career
+# stage, with the free text behind "other") and research time.
 ADMIN_CONTACT_EDITABLE = {
     "career_stage",
     "professional_title",
-    "department",
     "usmcc_percent",
 }
 # Statuses a member may set on themselves — both as the target AND as the
@@ -375,8 +374,10 @@ def register(
         # Only ever the iD an ORCID sign-in authenticated — never typed.
         orcid=orcid_id,
         career_stage=body.career_stage,
-        professional_title=body.professional_title,
-        department=body.department,
+        # The free-text position only accompanies the "other" stage.
+        professional_title=(
+            body.professional_title if body.career_stage == CareerStage.other else None
+        ),
         usmcc_percent=body.usmcc_percent,
         status=MemberStatus.pending,
         is_voting=body.is_voting,
@@ -774,6 +775,10 @@ def update_person(
             raise HTTPException(409, "ORCID iD already in use")
     for field, value in changes.items():
         setattr(person, field, value)
+    # The free-text position belongs to the "other" stage only: picking a
+    # listed stage drops it, so it never lingers behind the picker.
+    if person.career_stage != CareerStage.other:
+        person.professional_title = None
     # The open primary affiliation records the stage held at the current
     # institution — keep it in step with the profile.
     if "career_stage" in changes:

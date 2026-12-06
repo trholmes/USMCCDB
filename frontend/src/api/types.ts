@@ -119,6 +119,8 @@ export interface PersonSummary {
   email: string
   orcid: string | null
   career_stage: string
+  // The position in the member's own words when career_stage is 'other'.
+  professional_title: string | null
   status: string
   is_voting: boolean
   photo_file: string | null
@@ -140,7 +142,6 @@ export interface WGMember extends PersonSummary {
 export interface Person extends PersonSummary {
   middle_name: string | null
   professional_title: string | null
-  department: string | null
   usmcc_percent: number | null
   advisor_approved: boolean
   public_listing_consent: boolean

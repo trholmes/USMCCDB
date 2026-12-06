@@ -8,7 +8,7 @@ import InstitutionEditModal from '../components/InstitutionEditModal'
 import PersonAvatar from '../components/PersonAvatar'
 import PersonSelect from '../components/PersonSelect'
 import { SortableTh, useSortable, type Accessors } from '../components/sortable'
-import { collabRoleLabel } from '../constants'
+import { collabRoleLabel, positionLabel } from '../constants'
 import { today } from '../dates'
 import { useSession } from '../auth/SessionContext'
 
@@ -252,7 +252,7 @@ export default function InstitutionDetailPage() {
                   </span>
                 </Group>
               </Table.Td>
-              <Table.Td>{p.career_stage}</Table.Td>
+              <Table.Td>{positionLabel(p)}</Table.Td>
               <Table.Td>{p.is_voting ? <Badge variant="light">voting</Badge> : null}</Table.Td>
               <Table.Td>{p.email}</Table.Td>
             </Table.Tr>
@@ -300,7 +300,7 @@ export default function InstitutionDetailPage() {
                         </span>
                       </Group>
                     </Table.Td>
-                    <Table.Td>{p.career_stage}</Table.Td>
+                    <Table.Td>{positionLabel(p)}</Table.Td>
                     <Table.Td>{p.affiliation_start}</Table.Td>
                     <Table.Td>{p.affiliation_end}</Table.Td>
                     <Table.Td>{p.email}</Table.Td>

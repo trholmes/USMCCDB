@@ -41,6 +41,7 @@ import { coordinatorChangeEmails, useEmailConfirm } from '../emailWarnings'
 import {
   CAREER_STAGES,
   careerStageLabel,
+  positionLabel,
   COLLAB_ROLES,
   collabRoleLabel,
   joinList,
@@ -265,7 +266,6 @@ export default function PersonPage() {
       orcid: person.orcid ?? '',
       career_stage: person.career_stage,
       professional_title: person.professional_title ?? '',
-      department: person.department ?? '',
       grant_number: person.grant_number ?? '',
       acknowledgement_text: person.acknowledgement_text ?? '',
     })
@@ -307,8 +307,11 @@ export default function PersonPage() {
     // trusts this field).
     if (isOffice) changed('orcid', form.orcid || null, person.orcid)
     changed('career_stage', form.career_stage, person.career_stage)
-    changed('professional_title', form.professional_title || null, person.professional_title)
-    changed('department', form.department || null, person.department)
+    changed(
+      'professional_title',
+      form.career_stage === 'other' ? form.professional_title.trim() || null : null,
+      person.professional_title,
+    )
     changed(
       'usmcc_percent',
       usmccPercent === '' ? null : Number(usmccPercent),
@@ -785,7 +788,7 @@ export default function PersonPage() {
           <Group gap="xs" mt={4}>
             <StatusBadge status={person.status} />
             <Text c="dimmed" size="sm">
-              {person.career_stage}
+              {positionLabel(person)}
             </Text>
             {person.orcid && (
               <Anchor
@@ -872,17 +875,16 @@ export default function PersonPage() {
               value={form.career_stage}
               onChange={(v) => setForm({ ...form, career_stage: v || 'other' })}
             />
-            <TextInput
-              label="Professional title"
-              description="Your title in your organization (e.g. Associate Professor, Staff Scientist)."
-              value={form.professional_title}
-              onChange={(e) => setForm({ ...form, professional_title: e.currentTarget.value })}
-            />
-            <TextInput
-              label="Department"
-              value={form.department}
-              onChange={(e) => setForm({ ...form, department: e.currentTarget.value })}
-            />
+            {form.career_stage === 'other' && (
+              <TextInput
+                mt={-4}
+                label="Other:"
+                description='The position in your own words, e.g. "Scientist Emeritus".'
+                maxLength={200}
+                value={form.professional_title}
+                onChange={(e) => setForm({ ...form, professional_title: e.currentTarget.value })}
+              />
+            )}
             <NumberInput
               label="Research time on µC (%)"
               description="Fraction of your research time devoted to the muon collider."
@@ -977,16 +979,6 @@ export default function PersonPage() {
                   <b>Also at:</b> {a.institution.name}
                 </Text>
               ))}
-            {person.professional_title && (
-              <Text size="sm">
-                <b>Professional title:</b> {person.professional_title}
-              </Text>
-            )}
-            {person.department && (
-              <Text size="sm">
-                <b>Department:</b> {person.department}
-              </Text>
-            )}
             {person.usmcc_percent != null && (
               <Text size="sm">
                 <b>Research time on µC:</b> {person.usmcc_percent}%

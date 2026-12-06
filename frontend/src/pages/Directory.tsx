@@ -18,7 +18,7 @@ import PersonAvatar from '../components/PersonAvatar'
 import StatusBadge from '../components/StatusBadge'
 import { PageCount, PaginationBar, usePagination } from '../components/pagination'
 import { SortableTh, useSortable, type Accessors } from '../components/sortable'
-import { CAREER_STAGES, RESEARCH_AREAS, splitList } from '../constants'
+import { CAREER_STAGES, positionLabel, RESEARCH_AREAS, splitList } from '../constants'
 import { useSession } from '../auth/SessionContext'
 
 const ACCESSORS: Accessors<PersonSummary> = {
@@ -199,7 +199,7 @@ export default function DirectoryPage() {
                 )}
               </Table.Td>
               <Table.Td>{p.email}</Table.Td>
-              <Table.Td>{p.career_stage}</Table.Td>
+              <Table.Td>{positionLabel(p)}</Table.Td>
               <Table.Td>
                 {p.is_voting ? <Badge variant="light">voting</Badge> : null}
               </Table.Td>
