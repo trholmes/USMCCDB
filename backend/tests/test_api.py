@@ -6287,6 +6287,63 @@ def test_name_whitespace_is_squashed(admin):
     assert p["given_name"] == "Michael" and p["preferred_name"] is None
 
 
+def test_public_photo_is_served_at_website_size(admin, tmp_path_factory):
+    """The public endpoint serves a copy capped at 600px (what the website's
+    cards render), cached beside the original and dropped with it; members
+    signed in still get the full stored photo (issue #205)."""
+    photos = tmp_path_factory.mktemp("sized-photos")
+    os.environ["PHOTOS_DIR"] = str(photos)
+    from io import BytesIO
+
+    from PIL import Image
+
+    from app.config import get_settings
+    from app.services import photos as photo_service
+
+    get_settings.cache_clear()
+    pid = admin.post(
+        "/api/v1/people/register",
+        json={"given_name": "Big", "family_name": "Picture", "email": "big.picture@example.edu",
+              "public_listing_consent": True},
+    ).json()["id"]
+    admin.post(f"/api/v1/people/{pid}/status", json={"status": "active"})
+
+    def upload(size: int, color: str):
+        buf = BytesIO()
+        Image.new("RGB", (size, size), color).save(buf, format="PNG")
+        r = admin.post(
+            f"/api/v1/people/{pid}/photo", files={"file": ("me.png", buf.getvalue(), "image/png")}
+        )
+        assert r.status_code == 201, r.text
+        return r.json()["photo_file"]
+
+    first = upload(1000, "blue")
+    anon = TestClient(app)
+    public = Image.open(BytesIO(anon.get(f"/api/v1/people/public/{pid}/photo").content))
+    assert public.size == (600, 600) and public.format == "WEBP"
+    full = Image.open(BytesIO(admin.get(f"/api/v1/people/{pid}/photo").content))
+    assert full.size == (1000, 1000)
+    variant = photos / photo_service.PUBLIC_SUBDIR / first
+    assert variant.is_file()
+
+    # Replacing the photo drops the old derivative; a small original is
+    # served as it is, without a derivative.
+    second = upload(400, "red")
+    assert not variant.is_file() and not (photos / first).is_file()
+    public = Image.open(BytesIO(anon.get(f"/api/v1/people/public/{pid}/photo").content))
+    assert public.size == (400, 400)
+    assert not (photos / photo_service.PUBLIC_SUBDIR / second).is_file()
+
+    # Removing the photo removes both files.
+    third = upload(900, "green")
+    assert anon.get(f"/api/v1/people/public/{pid}/photo").status_code == 200
+    assert (photos / photo_service.PUBLIC_SUBDIR / third).is_file()
+    assert admin.delete(f"/api/v1/people/{pid}/photo").status_code == 204
+    assert not (photos / third).is_file()
+    assert not (photos / photo_service.PUBLIC_SUBDIR / third).is_file()
+    assert anon.get(f"/api/v1/people/public/{pid}/photo").status_code == 404
+
+
 def test_photo_upload_warns_when_small(admin, tmp_path_factory):
     """A photo under the sharpness threshold is stored but the upload answers
     with a warning so the member can pick a better one (issue #205)."""
