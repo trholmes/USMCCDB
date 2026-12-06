@@ -572,8 +572,9 @@ def get_photo_public(person_id: int, db: Session = Depends(get_db)) -> FileRespo
         or not person.photo_file
     ):
         raise HTTPException(404, "No photo")
-    path = Path(get_settings().photos_dir) / person.photo_file
-    if not path.is_file():
+    # Only as large as the website's cards render it (issue #205).
+    path = photo_service.public_variant(Path(get_settings().photos_dir), person.photo_file)
+    if path is None:
         raise HTTPException(404, "No photo")
     return FileResponse(path, headers={"Cache-Control": "public, max-age=3600"})
 
@@ -959,13 +960,13 @@ def _store_photo(person: Person, content: bytes) -> bytes:
         raise HTTPException(422, "File could not be decoded as an image")
     photos = Path(get_settings().photos_dir)
     photos.mkdir(parents=True, exist_ok=True)
-    # Fixed name per person, timestamped to bust caches on replacement.
+    # Fixed name per person, timestamped (ms) to bust caches on replacement.
     old = person.photo_file
-    name = f"{person.id}-{int(datetime.now(UTC).timestamp())}{photo_service.EXT}"
+    name = f"{person.id}-{int(datetime.now(UTC).timestamp() * 1000)}{photo_service.EXT}"
     (photos / name).write_bytes(content)
     person.photo_file = name
-    if old and old != name and (photos / old).is_file():
-        (photos / old).unlink()
+    if old and old != name:
+        photo_service.remove(photos, old)
     return content
 
 
@@ -1015,9 +1016,7 @@ def delete_person(
     if login is not None and login.role == UserRole.member:
         db.delete(login)
     if person.photo_file:
-        path = Path(get_settings().photos_dir) / person.photo_file
-        if path.is_file():
-            path.unlink()
+        photo_service.remove(Path(get_settings().photos_dir), person.photo_file)
     db.delete(person)  # FKs cascade / SET NULL, incl. users.person_id
     db.commit()
     website.queue(background)
@@ -1033,9 +1032,7 @@ def delete_photo(
     person = _get_person(db, person_id)
     _require_self_or_office(user, person_id, "remove the photo of")
     if person.photo_file:
-        path = Path(get_settings().photos_dir) / person.photo_file
-        if path.is_file():
-            path.unlink()
+        photo_service.remove(Path(get_settings().photos_dir), person.photo_file)
         person.photo_file = None
         db.commit()
         website.queue(background)

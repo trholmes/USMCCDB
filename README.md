@@ -314,7 +314,9 @@ selection they made on the old system.
 consented to public listing — name, career stage, professional title (shown
 by the page where the career stage is "other"), research areas, current
 institution, ORCID iD — and `GET /api/v1/people/public/{id}/photo` serves
-their photo under the same consent. `GET /api/v1/people/public/stats`
+their photo under the same consent, as a copy capped at 600 px (all the
+website's cards render; made on first request, cached in `photos/public/`
+and dropped with the original). `GET /api/v1/people/public/stats`
 returns anonymous aggregate counts over **all** active members (career
 stages, research areas), since the consent covers names and photos, not the
 headcount. The website's `scripts/getPeople.py` (in the muoncollider.us

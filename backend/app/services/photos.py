@@ -8,6 +8,7 @@ out sideways.
 """
 
 from io import BytesIO
+from pathlib import Path
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
@@ -20,6 +21,13 @@ EXT = ".webp"
 # (issue #205): uploads under it get a warning, and the list-low-res-photos
 # command finds stored ones.
 MIN_SHARP_EDGE = 600
+# The public People page only ever renders a card photo 600px wide (the
+# website resizes to that at build time), so the public photo endpoint
+# serves a derivative capped at this edge instead of the full stored file.
+# Derivatives live in a subdirectory of the photos volume under the same
+# file name, made on first request and dropped with the original.
+PUBLIC_EDGE = 600
+PUBLIC_SUBDIR = "public"
 
 
 class InvalidImageError(ValueError):
@@ -56,3 +64,35 @@ def longest_edge(content: bytes) -> int:
             return max(img.size)
     except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError):
         return 0
+
+
+def public_variant(photos_dir: Path, photo_file: str) -> Path | None:
+    """The file to serve on the public endpoint: a cached copy of the stored
+    photo capped at PUBLIC_EDGE, made on first request. Originals already
+    that small (or unreadable) are served as they are. None if the stored
+    photo is missing."""
+    original = photos_dir / photo_file
+    if not original.is_file():
+        return None
+    variant = photos_dir / PUBLIC_SUBDIR / photo_file
+    if variant.is_file() and variant.stat().st_mtime >= original.stat().st_mtime:
+        return variant
+    try:
+        with Image.open(BytesIO(original.read_bytes())) as img:
+            if max(img.size) <= PUBLIC_EDGE:
+                return original
+            img.thumbnail((PUBLIC_EDGE, PUBLIC_EDGE))
+            out = BytesIO()
+            img.save(out, format="WEBP", quality=WEBP_QUALITY)
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError):
+        return original
+    variant.parent.mkdir(parents=True, exist_ok=True)
+    variant.write_bytes(out.getvalue())
+    return variant
+
+
+def remove(photos_dir: Path, photo_file: str) -> None:
+    """Delete a stored photo and its public derivative, if present."""
+    for path in (photos_dir / photo_file, photos_dir / PUBLIC_SUBDIR / photo_file):
+        if path.is_file():
+            path.unlink()

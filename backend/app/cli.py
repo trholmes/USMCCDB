@@ -1262,13 +1262,13 @@ def _save_photo(db, person: Person, content: bytes) -> None:
     from app.services import photos as photo_service
 
     content = photo_service.optimize(content)
-    name = f"{person.id}-{int(datetime.now(timezone.utc).timestamp())}{photo_service.EXT}"
+    name = f"{person.id}-{int(datetime.now(timezone.utc).timestamp() * 1000)}{photo_service.EXT}"
     (_photos_dir() / name).write_bytes(content)
     old = person.photo_file
     person.photo_file = name
     db.flush()
-    if old and old != name and (_photos_dir() / old).is_file():
-        (_photos_dir() / old).unlink()
+    if old and old != name:
+        photo_service.remove(_photos_dir(), old)
 
 
 @cli.command()
