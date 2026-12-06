@@ -64,6 +64,9 @@ export default function RegisterPage() {
     preferred_name: '',
     email: '',
     career_stage: 'other',
+    // Free-text position ("Scientist Emeritus"); the public People page
+    // shows it where the career stage is "other" (issue #205).
+    professional_title: '',
     usmcc_percent: '' as number | string,
     institution_name: '',
     // 'us' | 'non-us' | null — required when a free-text institution is
@@ -221,6 +224,7 @@ export default function RegisterPage() {
         advisor_approved: isStudent && form.advisor_approved,
         middle_name: form.middle_name || null,
         preferred_name: form.preferred_name || null,
+        professional_title: form.professional_title.trim() || null,
         usmcc_percent:
           percentUncertain || form.usmcc_percent === '' ? null : Number(form.usmcc_percent),
         institution_id: instMatch?.id ?? null,
@@ -378,6 +382,21 @@ export default function RegisterPage() {
                 data={CAREER_STAGES}
                 value={form.career_stage}
                 onChange={(v) => set('career_stage', v || 'other')}
+              />
+              <TextInput
+                label={
+                  form.career_stage === 'other'
+                    ? 'Professional title'
+                    : 'Professional title (optional)'
+                }
+                description={
+                  form.career_stage === 'other'
+                    ? 'Your position in your own words, e.g. "Scientist Emeritus" — shown on the public People page instead of "Other".'
+                    : 'Your position in your own words, e.g. "Associate Professor".'
+                }
+                maxLength={200}
+                value={form.professional_title}
+                onChange={(e) => set('professional_title', e.currentTarget.value)}
               />
               {isStudent && (
                 <Checkbox
