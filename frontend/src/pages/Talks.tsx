@@ -22,6 +22,7 @@ import { api } from '../api/client'
 import { PageCount, PaginationBar, usePagination } from '../components/pagination'
 import { SortableTh, useSortable, type Accessors } from '../components/sortable'
 import type { EventItem, Nomination, PersonSummary, Talk } from '../api/types'
+import { personMatches, personOptions } from '../people'
 import StatusBadge from '../components/StatusBadge'
 import { useSession } from '../auth/SessionContext'
 import { useEmailConfirm } from '../emailWarnings'
@@ -53,6 +54,7 @@ export default function TalksPage() {
   const [talks, setTalks] = useState<Talk[]>([])
   const [events, setEvents] = useState<EventItem[]>([])
   const [people, setPeople] = useState<PersonSummary[]>([])
+  const peopleOptions = useMemo(() => personOptions(people), [people])
   const [detail, setDetail] = useState<Talk | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
   // Talk being edited in the shared create/edit modal (office may edit any
@@ -112,8 +114,7 @@ export default function TalksPage() {
         (!needle ||
           t.title.toLowerCase().includes(needle) ||
           whereGiven(t).toLowerCase().includes(needle) ||
-          (t.speaker &&
-            `${t.speaker.given_name} ${t.speaker.family_name}`.toLowerCase().includes(needle))) &&
+          (t.speaker && personMatches(t.speaker, needle))) &&
         (eventFilter.length === 0 ||
           eventFilter.some((f) =>
             f === 'none'
@@ -496,10 +497,7 @@ export default function TalksPage() {
                   <Select
                     placeholder="Nominate someone…"
                     searchable
-                    data={people.map((p) => ({
-                      value: String(p.id),
-                      label: `${p.family_name}, ${p.given_name}`,
-                    }))}
+                    {...peopleOptions}
                     value={nominee}
                     onChange={setNominee}
                     w={{ base: '100%', xs: 260 }}
@@ -581,10 +579,7 @@ export default function TalksPage() {
           <Select
             label="Speaker"
             description="Leave empty to open the talk for nominations"
-            data={people.map((p) => ({
-              value: String(p.id),
-              label: `${p.family_name}, ${p.given_name}`,
-            }))}
+            {...peopleOptions}
             value={form.speaker_person_id}
             onChange={(v) => setForm({ ...form, speaker_person_id: v ?? '' })}
             searchable

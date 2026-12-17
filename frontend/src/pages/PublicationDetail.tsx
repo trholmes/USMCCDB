@@ -16,10 +16,11 @@ import {
   Title,
 } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { api, exportUrl } from '../api/client'
 import type { AuthorList, PersonSummary, Publication, PubPerson, WorkingGroup } from '../api/types'
+import { personOptions } from '../people'
 import StatusBadge from '../components/StatusBadge'
 import { useSession } from '../auth/SessionContext'
 import { useEmailConfirm } from '../emailWarnings'
@@ -37,6 +38,7 @@ export default function PublicationDetailPage() {
   const [pub, setPub] = useState<Publication | null>(null)
   const [lists, setLists] = useState<AuthorList[]>([])
   const [people, setPeople] = useState<PersonSummary[]>([])
+  const peopleOptions = useMemo(() => personOptions(people), [people])
   const [cutoff, setCutoff] = useState('')
   const [scope, setScope] = useState<string | null>('involved')
   // Several people can be picked and attached in one go (issue #102).
@@ -410,10 +412,7 @@ export default function PublicationDetailPage() {
               placeholder={personPicks.length ? undefined : 'Add people from directory…'}
               searchable
               clearable
-              data={people.map((p) => ({
-                value: String(p.id),
-                label: `${p.family_name}, ${p.given_name}`,
-              }))}
+              {...peopleOptions}
               value={personPicks}
               onChange={setPersonPicks}
               w={{ base: '100%', xs: 340 }}

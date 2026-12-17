@@ -76,7 +76,7 @@ from app.security import (
     require_admin,
     require_office,
 )
-from app.services import notifications
+from app.services import alert_log, notifications
 from app.services import photos as photo_service
 from app.services import website
 
@@ -323,6 +323,19 @@ def register(
                 db, clash, f"{body.given_name} {body.family_name}", email
             ),
         )
+        # Nothing was created, so nothing for the panel to query: the ledger
+        # carries the alert until the office marks it handled (issue #215).
+        alert_log.raise_alert(
+            db,
+            alert_log.Item(
+                "duplicate_registration",
+                f"{clash.id}:{email.lower()}",
+                f"{body.given_name} {body.family_name} <{email}> matched the existing "
+                f"record of {clash.display_name}",
+                person_id=clash.id,
+            ),
+        )
+        db.commit()
         return _registration_ack()
 
     # Students join with their advisor's blessing: the form requires the
@@ -785,6 +798,12 @@ def update_person(
         open_primary = _open_primary(db, person_id)
         if open_primary is not None:
             open_primary.career_stage = person.career_stage
+    alert_log.touch(
+        db,
+        user,
+        "profile edited: " + ", ".join(sorted(changes)) if changes else "profile edited",
+        person_id=person_id,
+    )
     db.commit()
     website.queue(background)
     return get_person(person_id, db, user)
@@ -837,6 +856,23 @@ def change_status(
     from_status = person.status
     person.status = body.status
     person.status_changed_at = datetime.now(UTC)
+    # The alert history (issue #215): a decision on a pending registration
+    # closes its alert on the spot, naming who decided; any other change is
+    # noted on whatever alerts are open about the person.
+    if from_status == MemberStatus.pending:
+        decided = {MemberStatus.active: "registration approved",
+                   MemberStatus.rejected: "registration rejected"}
+        alert_log.resolve(
+            db,
+            actor,
+            "pending_registration",
+            str(person.id),
+            decided.get(body.status, f"status set to {body.status.value}"),
+            summary=f"{person.display_name} <{person.email}>",
+            person_id=person.id,
+        )
+    else:
+        alert_log.touch(db, actor, f"status set to {body.status.value}", person_id=person.id)
     # Voting membership can't be held while not active — keep the invariant
     # no matter who performs the transition.
     if body.status != MemberStatus.active:
@@ -1022,6 +1058,9 @@ def delete_person(
         db.delete(login)
     if person.photo_file:
         photo_service.remove(Path(get_settings().photos_dir), person.photo_file)
+    alert_log.touch(db, actor, "record deleted", person_id=person_id)
+    for category in ("pending_registration", "incomplete_orcid_registration"):
+        alert_log.resolve(db, actor, category, str(person_id), "record deleted")
     db.delete(person)  # FKs cascade / SET NULL, incl. users.person_id
     db.commit()
     website.queue(background)
@@ -1109,6 +1148,7 @@ def change_institution(
         needs_review=self_service,
     )
     db.add(affil)
+    alert_log.touch(db, user, "institution changed", person_id=person_id)
     db.commit()
     db.refresh(affil)
     if self_service:
@@ -1172,6 +1212,7 @@ def add_secondary_affiliation(
         end_date=None,
     )
     db.add(affil)
+    alert_log.touch(db, user, "secondary affiliation added", person_id=person_id)
     db.commit()
     db.refresh(affil)
     return AffiliationOut.model_validate(affil)
@@ -1180,9 +1221,12 @@ def add_secondary_affiliation(
 # --- Affiliations (office) ----------------------------------------------------
 
 
-@router.post("/{person_id}/affiliations", dependencies=[Depends(require_office)], status_code=201)
+@router.post("/{person_id}/affiliations", status_code=201)
 def add_affiliation(
-    person_id: int, body: AffiliationCreate, db: Session = Depends(get_db)
+    person_id: int,
+    body: AffiliationCreate,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_office),
 ) -> AffiliationOut:
     person = _get_person(db, person_id)
     institution = db.get(Institution, body.institution_id)
@@ -1205,17 +1249,19 @@ def add_affiliation(
             _close_primary(db, open_primary, body.start_date)
     affil = Affiliation(person_id=person_id, **body.model_dump())
     db.add(affil)
+    alert_log.touch(db, actor, "affiliation added", person_id=person_id)
     db.commit()
     db.refresh(affil)
     return AffiliationOut.model_validate(affil)
 
 
-@router.patch("/{person_id}/affiliations/{affiliation_id}", dependencies=[Depends(require_office)])
+@router.patch("/{person_id}/affiliations/{affiliation_id}")
 def update_affiliation(
     person_id: int,
     affiliation_id: int,
     body: AffiliationUpdate,
     db: Session = Depends(get_db),
+    actor: User = Depends(require_office),
 ) -> AffiliationOut:
     affil = db.get(Affiliation, affiliation_id)
     if affil is None or affil.person_id != person_id:
@@ -1242,6 +1288,7 @@ def update_affiliation(
         # reclassification does (issue #57).
         if person.is_voting and not _current_institution_is_us(db, person_id):
             person.is_voting = False
+        alert_log.touch(db, actor, "affiliation edited", person_id=person_id)
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -1250,12 +1297,13 @@ def update_affiliation(
     return AffiliationOut.model_validate(affil)
 
 
-@router.delete(
-    "/{person_id}/affiliations/{affiliation_id}",
-    dependencies=[Depends(require_office)],
-    status_code=204,
-)
-def delete_affiliation(person_id: int, affiliation_id: int, db: Session = Depends(get_db)) -> None:
+@router.delete("/{person_id}/affiliations/{affiliation_id}", status_code=204)
+def delete_affiliation(
+    person_id: int,
+    affiliation_id: int,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_office),
+) -> None:
     affil = db.get(Affiliation, affiliation_id)
     if affil is None or affil.person_id != person_id:
         raise HTTPException(404, "Affiliation not found")
@@ -1266,6 +1314,7 @@ def delete_affiliation(person_id: int, affiliation_id: int, db: Session = Depend
     # like a status change or an is_us reclassification does (issue #57).
     if person.is_voting and not _current_institution_is_us(db, person_id):
         person.is_voting = False
+    alert_log.touch(db, actor, "affiliation deleted", person_id=person_id)
     db.commit()
 
 
@@ -1304,29 +1353,38 @@ def list_author_periods(
     return [AuthorPeriodOut.model_validate(p) for p in periods]
 
 
-@router.post("/{person_id}/author-periods", dependencies=[Depends(require_office)], status_code=201)
+@router.post("/{person_id}/author-periods", status_code=201)
 def add_author_period(
-    person_id: int, body: AuthorPeriodCreate, db: Session = Depends(get_db)
+    person_id: int,
+    body: AuthorPeriodCreate,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_office),
 ) -> AuthorPeriodOut:
     _get_person(db, person_id)
     period = AuthorPeriod(person_id=person_id, **body.model_dump())
     db.add(period)
+    alert_log.touch(db, actor, "author period added", person_id=person_id)
     _commit_author_period(db)
     db.refresh(period)
     return AuthorPeriodOut.model_validate(period)
 
 
 @router.patch(
-    "/{person_id}/author-periods/{period_id}", dependencies=[Depends(require_office)]
+    "/{person_id}/author-periods/{period_id}"
 )
 def update_author_period(
-    person_id: int, period_id: int, body: AuthorPeriodUpdate, db: Session = Depends(get_db)
+    person_id: int,
+    period_id: int,
+    body: AuthorPeriodUpdate,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_office),
 ) -> AuthorPeriodOut:
     period = db.get(AuthorPeriod, period_id)
     if period is None or period.person_id != person_id:
         raise HTTPException(404, "Author period not found")
     for field, value in body.model_dump(exclude_unset=True).items():
         setattr(period, field, value)
+    alert_log.touch(db, actor, "author period edited", person_id=person_id)
     # Same merged-row check as affiliation updates: a partial update can
     # invert the range against the stored other bound (issue #61).
     if period.end_date is not None and period.end_date < period.start_date:
@@ -1336,15 +1394,17 @@ def update_author_period(
     return AuthorPeriodOut.model_validate(period)
 
 
-@router.delete(
-    "/{person_id}/author-periods/{period_id}",
-    dependencies=[Depends(require_office)],
-    status_code=204,
-)
-def delete_author_period(person_id: int, period_id: int, db: Session = Depends(get_db)) -> None:
+@router.delete("/{person_id}/author-periods/{period_id}", status_code=204)
+def delete_author_period(
+    person_id: int,
+    period_id: int,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_office),
+) -> None:
     period = db.get(AuthorPeriod, period_id)
     if period is None or period.person_id != person_id:
         raise HTTPException(404, "Author period not found")
+    alert_log.touch(db, actor, "author period deleted", person_id=person_id)
     db.delete(period)
     db.commit()
 

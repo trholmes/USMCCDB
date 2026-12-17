@@ -13,6 +13,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
 import type { PersonSummary } from '../api/types'
+import { personMatches } from '../people'
 import ExportEmails from '../components/ExportEmails'
 import PersonAvatar from '../components/PersonAvatar'
 import StatusBadge from '../components/StatusBadge'
@@ -66,18 +67,10 @@ export default function DirectoryPage() {
     const needle = q.toLowerCase()
     // Match on the given, preferred and family names in any combination —
     // "Preferred Family" as shown in the table, "Given Family" as registered,
-    // or any single name — plus email (issue #181).
-    const matchesName = (p: PersonSummary) =>
-      [
-        `${p.given_name} ${p.family_name}`,
-        `${p.preferred_name ?? ''} ${p.family_name}`,
-        `${p.family_name}, ${p.preferred_name || p.given_name}`,
-        p.preferred_name ?? '',
-        p.email,
-      ].some((s) => s.toLowerCase().includes(needle))
+    // or any single name — plus email (issues #181, #212).
     return people.filter(
       (p) =>
-        (!needle || matchesName(p)) &&
+        (!needle || personMatches(p, needle)) &&
         (statuses.length === 0 || statuses.includes(p.status)) &&
         (stages.length === 0 || stages.includes(p.career_stage)) &&
         (institutions.length === 0 ||

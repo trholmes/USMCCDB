@@ -2,8 +2,11 @@
 place, scoped to what the caller can act on — the admin sees everything, the
 office the membership and institution items, an Administrative Institutional
 Contact the pending registrations at their institution. Each category is a
-live query — nothing is stored, so an alert disappears the moment the
-underlying problem is fixed."""
+live query, so an alert disappears the moment the underlying problem is
+fixed; the alert ledger (`app.services.alert_log`, issue #215) records
+when each one appeared and went and who made it go, for the history at the
+bottom of the panel. Duplicate registrations are the one category that is
+only in the ledger: the submission creates nothing to query."""
 
 from datetime import UTC, datetime
 
@@ -14,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.models import (
     Affiliation,
+    AlertRecord,
     AuthorPeriod,
     CollabRole,
     CollabRoleType,
@@ -32,6 +36,9 @@ from app.schemas.alerts import (
     AdminAlerts,
     AdminContactAwayAlert,
     AffiliationChangeAlert,
+    AlertHistoryEntry,
+    AlertResolve,
+    DuplicateRegistrationAlert,
     InstitutionAlert,
     PersonAlert,
     RoleSuggestionAlert,
@@ -44,6 +51,8 @@ from app.security import (
     is_office,
     require_admin,
 )
+from app.services import alert_log
+from app.services.alert_log import Item
 from app.services.notifications import PLACEHOLDER_DOMAIN
 
 router = APIRouter(prefix="/alerts", tags=["site"])
@@ -70,14 +79,44 @@ def _pending_registrations(
             *OPEN_PRIMARY, Affiliation.institution_id.in_(institution_ids)
         )
     people = db.execute(stmt.order_by(Person.created_at)).scalars().unique().all()
-    institution_of = dict(
-        db.execute(
-            select(Affiliation.person_id, Institution.name)
+    institution_of = {
+        pid: (iid, name)
+        for pid, iid, name in db.execute(
+            select(Affiliation.person_id, Institution.id, Institution.name)
             .join(Institution, Institution.id == Affiliation.institution_id)
             .where(*OPEN_PRIMARY, Affiliation.person_id.in_([p.id for p in people]))
         ).all()
+    }
+    out = []
+    for p in people:
+        iid, name = institution_of.get(p.id, (None, None))
+        alert = _person_alert(p, name)
+        alert.institution_id = iid
+        out.append(alert)
+    return out
+
+
+def _duplicate_registrations(db: Session) -> list[DuplicateRegistrationAlert]:
+    """Open duplicate-registration alerts from the ledger: the office marks
+    each handled once they have followed up."""
+    rows = (
+        db.execute(
+            select(AlertRecord)
+            .where(
+                AlertRecord.category == "duplicate_registration",
+                AlertRecord.resolved_at.is_(None),
+            )
+            .order_by(AlertRecord.created_at)
+        )
+        .scalars()
+        .all()
     )
-    return [_person_alert(p, institution_of.get(p.id)) for p in people]
+    return [
+        DuplicateRegistrationAlert(
+            alert_id=r.id, person_id=r.person_id, summary=r.summary, submitted_at=r.created_at
+        )
+        for r in rows
+    ]
 
 
 def _incomplete_orcid_registrations(db: Session) -> list[PersonAlert]:
@@ -391,6 +430,13 @@ def dismiss_role_suggestion(
                 dismissed_by_user_id=actor_id(actor),
             )
         )
+        alert_log.resolve(
+            db,
+            actor,
+            "role_suggestion",
+            f"{body.user_id}:{body.suggested_role}:{body.detail}",
+            "suggestion dismissed",
+        )
         db.commit()
 
 
@@ -502,6 +548,17 @@ def confirm_affiliation_change(
         raise HTTPException(404, "Affiliation not found")
     if affil.needs_review:
         affil.needs_review = False
+        person = db.get(Person, affil.person_id)
+        alert_log.resolve(
+            db,
+            actor,
+            "affiliation_change_to_review",
+            str(affil.id),
+            "change confirmed",
+            summary=f"{person.display_name} — moved to {affil.institution.name}",
+            person_id=affil.person_id,
+            institution_id=affil.institution_id,
+        )
         db.commit()
 
 
@@ -547,6 +604,7 @@ def admin_alerts(
             if office
             else _pending_registrations(db, contact_for) if contact_for else []
         ),
+        duplicate_registrations=_duplicate_registrations(db) if office else [],
         unreviewed_institutions=_unreviewed_institutions(db, member_counts) if office else [],
         institutions_missing_admin_contact=(
             _institutions_missing_admin_contact(db, member_counts, today) if office else []
@@ -564,6 +622,7 @@ def admin_alerts(
     )
     alerts.total = (
         len(alerts.pending_registrations)
+        + len(alerts.duplicate_registrations)
         + len(alerts.unreviewed_institutions)
         + len(alerts.institutions_missing_admin_contact)
         + len(alerts.admin_contacts_away)
@@ -576,4 +635,163 @@ def admin_alerts(
         + len(alerts.affiliation_changes_to_review)
         + (1 if alerts.migrations_pending else 0)
     )
+    if office:
+        # The panel was computed in full (for the admin) or for every office
+        # category: bring the ledger in line, so what just vanished gets its
+        # resolution recorded (issue #215). A contact's filtered view is not
+        # enough to tell what is gone, so it reconciles nothing.
+        alert_log.reconcile(
+            db,
+            _ledger_items(alerts),
+            alert_log.LIVE_CATEGORIES if admin else alert_log.LIVE_OFFICE_CATEGORIES,
+        )
     return alerts
+
+
+def _ledger_items(alerts: AdminAlerts) -> list[Item]:
+    """The live alerts as ledger items: a stable key per item within its
+    category, a one-line summary kept verbatim, and the ids it is about."""
+    items: list[Item] = []
+    for p in alerts.pending_registrations:
+        items.append(
+            Item(
+                "pending_registration",
+                str(p.person_id),
+                _with_detail(f"{p.name} <{p.email}>" if p.email else p.name, p.detail),
+                person_id=p.person_id,
+                institution_id=p.institution_id,
+            )
+        )
+    for i in alerts.unreviewed_institutions:
+        items.append(Item("unreviewed_institution", str(i.institution_id), i.name,
+                          institution_id=i.institution_id))
+    for i in alerts.institutions_missing_admin_contact:
+        items.append(Item("institution_missing_admin_contact", str(i.institution_id), i.name,
+                          institution_id=i.institution_id))
+    for c in alerts.admin_contacts_away:
+        items.append(
+            Item(
+                "admin_contact_away",
+                f"{c.person_id}:{c.institution_id}",
+                f"{c.name} — contact for {c.institution}, {c.detail}",
+                person_id=c.person_id,
+                institution_id=c.institution_id,
+            )
+        )
+    for p in alerts.incomplete_orcid_registrations:
+        items.append(Item("incomplete_orcid_registration", str(p.person_id),
+                          _with_detail(p.name, p.detail), person_id=p.person_id))
+    for u in alerts.unlinked_accounts:
+        items.append(Item("unlinked_account", str(u.user_id), u.login, user_id=u.user_id))
+    for s in alerts.role_suggestions:
+        items.append(
+            Item(
+                "role_suggestion",
+                f"{s.user_id}:{s.suggested_role}:{s.detail}",
+                f"{s.name} ({s.login}): {s.current_role} → {s.suggested_role} — {s.detail}",
+                person_id=s.person_id,
+                user_id=s.user_id,
+            )
+        )
+    for category, rows in (
+        ("active_without_affiliation", alerts.active_without_affiliation),
+        ("ineligible_voting_member", alerts.ineligible_voting_members),
+        ("open_author_period_not_active", alerts.open_author_periods_not_active),
+    ):
+        for p in rows:
+            items.append(Item(category, str(p.person_id), _with_detail(p.name, p.detail),
+                              person_id=p.person_id))
+    for a in alerts.affiliation_changes_to_review:
+        items.append(Item("affiliation_change_to_review", str(a.affiliation_id),
+                          f"{a.name} — {a.detail}", person_id=a.person_id))
+    return items
+
+
+def _with_detail(text: str, detail: str | None) -> str:
+    return f"{text} — {detail}" if detail else text
+
+
+@router.post("/{alert_id}/resolve", status_code=204)
+def resolve_alert(
+    alert_id: int,
+    body: AlertResolve,
+    db: Session = Depends(get_db),
+    actor: User = Depends(get_current_user),
+) -> None:
+    """Mark a duplicate-registration alert handled (the office followed up
+    by hand — there is nothing in the database to fix). Other categories
+    clear themselves when their problem is fixed and cannot be closed by
+    hand: they would only come back."""
+    if not is_office(actor):
+        raise HTTPException(403, "Only the office resolves alerts")
+    row = db.get(AlertRecord, alert_id)
+    if row is None or row.resolved_at is not None:
+        raise HTTPException(404, "Open alert not found")
+    if row.category != "duplicate_registration":
+        raise HTTPException(409, "This alert clears itself once the underlying issue is fixed")
+    note = (body.note or "").strip()
+    alert_log.resolve(
+        db, actor, row.category, row.key, f"marked handled: {note}" if note else "marked handled"
+    )
+    db.commit()
+
+
+@router.get("/history")
+def alert_history(
+    limit: int = 50,
+    offset: int = 0,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> list[AlertHistoryEntry]:
+    """Resolved alerts, newest first, scoped like the panel: everything for
+    the admin, the office categories for the office, and for an
+    Administrative Institutional Contact the registrations decided at their
+    institutions."""
+    admin = user.role == UserRole.admin
+    office = is_office(user)
+    stmt = select(AlertRecord).where(AlertRecord.resolved_at.isnot(None))
+    if admin:
+        pass
+    elif office:
+        stmt = stmt.where(AlertRecord.category.in_(alert_log.OFFICE_CATEGORIES))
+    else:
+        contact_for = admin_contact_institution_ids(db, user)
+        if not contact_for:
+            raise HTTPException(403, "No alerts to see")
+        stmt = stmt.where(
+            AlertRecord.category == "pending_registration",
+            AlertRecord.institution_id.in_(contact_for),
+        )
+    rows = (
+        db.execute(
+            stmt.order_by(AlertRecord.resolved_at.desc(), AlertRecord.id.desc())
+            .offset(max(offset, 0))
+            .limit(max(1, min(limit, 500)))
+        )
+        .scalars()
+        .all()
+    )
+    actor_ids = {r.resolved_by_user_id for r in rows if r.resolved_by_user_id is not None}
+    names: dict[int, str] = {}
+    if actor_ids:
+        for u, p in db.execute(
+            select(User, Person)
+            .outerjoin(Person, Person.id == User.person_id)
+            .where(User.id.in_(actor_ids))
+        ).all():
+            names[u.id] = p.display_name if p else (u.username or u.orcid or f"#{u.id}")
+    return [
+        AlertHistoryEntry(
+            id=r.id,
+            category=r.category,
+            summary=r.summary,
+            person_id=r.person_id,
+            institution_id=r.institution_id,
+            user_id=r.user_id,
+            opened_at=r.created_at,
+            resolved_at=r.resolved_at,
+            resolved_by=names.get(r.resolved_by_user_id) if r.resolved_by_user_id else None,
+            resolution=r.resolution or alert_log.CLEARED,
+        )
+        for r in rows
+    ]

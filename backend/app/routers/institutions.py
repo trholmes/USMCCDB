@@ -13,6 +13,7 @@ from app.schemas.membership import (
     InstitutionUpdate,
 )
 from app.security import get_current_user, require_office
+from app.services import alert_log
 
 router = APIRouter(prefix="/institutions", tags=["membership"])
 
@@ -136,9 +137,12 @@ def create_institution(body: InstitutionCreate, db: Session = Depends(get_db)) -
     return InstitutionOut.model_validate(inst)
 
 
-@router.patch("/{institution_id}", dependencies=[Depends(require_office)])
+@router.patch("/{institution_id}")
 def update_institution(
-    institution_id: int, body: InstitutionUpdate, db: Session = Depends(get_db)
+    institution_id: int,
+    body: InstitutionUpdate,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_office),
 ) -> InstitutionOut:
     inst = db.get(Institution, institution_id)
     if inst is None:
@@ -169,13 +173,22 @@ def update_institution(
         )
         for person in members:
             person.is_voting = False
+    if changes:
+        action = (
+            "institution activated"
+            if changes.get("is_active") is True
+            else "institution edited: " + ", ".join(sorted(changes))
+        )
+        alert_log.touch(db, actor, action, institution_id=institution_id)
     db.commit()
     db.refresh(inst)
     return InstitutionOut.model_validate(inst)
 
 
-@router.delete("/{institution_id}", dependencies=[Depends(require_office)], status_code=204)
-def delete_institution(institution_id: int, db: Session = Depends(get_db)) -> None:
+@router.delete("/{institution_id}", status_code=204)
+def delete_institution(
+    institution_id: int, db: Session = Depends(get_db), actor: User = Depends(require_office)
+) -> None:
     inst = db.get(Institution, institution_id)
     if inst is None:
         raise HTTPException(404, "Institution not found")
@@ -202,5 +215,6 @@ def delete_institution(institution_id: int, db: Session = Depends(get_db)) -> No
             409,
             "Institution has contact/representative roles — delete those first",
         )
+    alert_log.touch(db, actor, "institution deleted", institution_id=institution_id)
     db.delete(inst)
     db.commit()

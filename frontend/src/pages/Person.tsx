@@ -406,8 +406,14 @@ export default function PersonPage() {
           : person.status === 'pending' && status === 'rejected'
             ? 'registration_rejected'
             : 'membership_status_changed'
-      if (!confirmEmail(`Set ${person.given_name} ${person.family_name}'s status to ${status}?`, kind))
-        return false
+      const name = `${person.given_name} ${person.family_name}`
+      const question =
+        kind === 'registration_approved'
+          ? `Approve ${name}'s registration? They become an active member with access to the database.`
+          : kind === 'registration_rejected'
+            ? `Reject ${name}'s registration?`
+            : `Set ${name}'s status to ${status}?`
+      if (!confirmEmail(question, kind)) return false
     }
     try {
       await api.post(`/people/${person.id}/status`, {
@@ -810,19 +816,11 @@ export default function PersonPage() {
         </div>
         </Group>
         <Group>
-          {isOffice && (
-            <Select
-              placeholder="Change status…"
-              data={['pending', 'active', 'inactive', 'alumni', 'rejected']}
-              value={null}
-              onChange={(v) => v && postStatus(v)}
-              w={160}
-            />
-          )}
-          {/* An administrative institutional contact decides pending
-              registrations at their institution (and nothing else about
-              the status) — the backend allows exactly this. */}
-          {!isOffice && isAdminContact && person.status === 'pending' && (
+          {/* Deciding a pending registration is its own action, not a pick
+              from the status list (issue #215): the office and the
+              institution's administrative contact both get the buttons —
+              the latter may do nothing else to the status. */}
+          {(isOffice || isAdminContact) && person.status === 'pending' && (
             <>
               <Button color="green" onClick={() => postStatus('active')}>
                 Approve registration
@@ -831,6 +829,15 @@ export default function PersonPage() {
                 Reject
               </Button>
             </>
+          )}
+          {isOffice && (
+            <Select
+              placeholder="Change status…"
+              data={['pending', 'active', 'inactive', 'alumni', 'rejected']}
+              value={null}
+              onChange={(v) => v && postStatus(v)}
+              w={160}
+            />
           )}
           {canEdit && !editing && <Button onClick={startEdit}>Edit profile</Button>}
           {isAdmin && me?.person_id !== person.id && (

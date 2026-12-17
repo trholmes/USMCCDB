@@ -46,7 +46,7 @@ from app.security import (
     set_session_cookie,
     view_as_block_reason,
 )
-from app.services import notifications
+from app.services import alert_log, notifications
 from app.services import orcid as orcid_svc
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -354,14 +354,17 @@ def update_user(
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(404, "User not found")
+    actions = []
     if body.role is not None:
         if user.id == actor_id(actor) and body.role != UserRole.admin:
             raise HTTPException(400, "You cannot demote your own account")
         user.role = body.role
+        actions.append(f"role set to {body.role.value}")
     if body.is_active is not None:
         if user.id == actor_id(actor) and not body.is_active:
             raise HTTPException(400, "You cannot deactivate your own account")
         user.is_active = body.is_active
+        actions.append("account activated" if body.is_active else "account deactivated")
     if body.password is not None:
         user.password_hash = hash_password(body.password)
     # For person_id an explicit null means "unlink" — model_fields_set tells
@@ -371,11 +374,18 @@ def update_user(
     if "person_id" in body.model_fields_set:
         if body.person_id is None:
             user.person_id = None
+            actions.append("person unlinked")
         else:
             person = db.get(Person, body.person_id)
             if person is None:
                 raise HTTPException(404, "person_id not found")
+            previous = user.person_id
             _link_person(db, user, person, replace_person=body.replace_person)
+            actions.append(f"linked to {person.display_name}")
+            if body.replace_person and previous is not None:
+                alert_log.touch(db, actor, "duplicate record removed", person_id=previous)
+    if actions:
+        alert_log.touch(db, actor, "; ".join(actions), user_id=user_id, person_id=user.person_id)
     db.commit()
     db.refresh(user)
     return UserOut.model_validate(user)
@@ -440,6 +450,9 @@ def merge_users(
     keep.role = role
     if person_id is not None:
         _carry_orcid(db, keep, db.get(Person, person_id))
+    kept_login = keep.username or keep.orcid or f"#{keep.id}"
+    alert_log.touch(db, actor, f"account merged into {kept_login}", user_id=other_id,
+                    person_id=duplicate.id if duplicate is not None else None)
     db.commit()
     db.refresh(keep)
     return UserOut.model_validate(keep)
@@ -468,6 +481,7 @@ def remove_user_person(
         raise HTTPException(400, "This account has no linked person")
     person = db.get(Person, user.person_id)
     if person is not None:
+        alert_log.touch(db, _actor, "unapproved record removed", person_id=person.id)
         _drop_unapproved_person(db, person)
     user.person_id = None
     db.commit()
@@ -509,6 +523,7 @@ def delete_user(
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(404, "User not found")
+    alert_log.touch(db, actor, "account deleted", user_id=user_id)
     db.delete(user)
     db.commit()
 

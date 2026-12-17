@@ -24,6 +24,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
 import type { PersonSummary, User } from '../api/types'
+import { personOptions } from '../people'
 import { USER_ROLES } from '../constants'
 import { SortableTh, useSortable, type Accessors } from '../components/sortable'
 import { useSession } from '../auth/SessionContext'
@@ -46,6 +47,10 @@ const loginLabel = (u: User) => u.username ?? u.orcid ?? `#${u.id}`
 export default function AdminPage() {
   const [users, setUsers] = useState<User[]>([])
   const [people, setPeople] = useState<PersonSummary[]>([])
+  const peopleOptions = useMemo(
+    () => personOptions(people, (p) => (p.email ? `(${p.email})` : null)),
+    [people],
+  )
   const [modal, setModal] = useState(false)
   const [form, setForm] = useState({ username: '', password: '', role: 'member' })
   // Link-person / merge dialog for one account.
@@ -408,10 +413,7 @@ export default function AdminPage() {
             }
             placeholder="Pick a person…"
             searchable
-            data={people.map((p) => ({
-              value: String(p.id),
-              label: `${p.family_name}, ${p.given_name}${p.email ? ` (${p.email})` : ''}`,
-            }))}
+            {...peopleOptions}
             value={personPick}
             onChange={setPersonPick}
           />

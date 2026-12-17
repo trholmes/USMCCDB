@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel
 
 
@@ -7,6 +9,8 @@ class PersonAlert(BaseModel):
     email: str | None = None
     # Human-readable context ("status is alumni", the institution, …).
     detail: str | None = None
+    # Pending registrations: the institution the detail names.
+    institution_id: int | None = None
 
 
 class AffiliationChangeAlert(BaseModel):
@@ -72,6 +76,42 @@ class RoleSuggestionDismiss(BaseModel):
     detail: str
 
 
+class DuplicateRegistrationAlert(BaseModel):
+    """A public registration that matched an existing record, so nothing
+    was created (issue #215): the office was emailed and follows up by hand,
+    then marks the alert handled. Kept in the alert ledger, not computed."""
+
+    alert_id: int
+    # The existing record the submission matched (null once deleted).
+    person_id: int | None
+    summary: str
+    submitted_at: datetime
+
+
+class AlertResolve(BaseModel):
+    """Close a ledger-only alert by hand, with an optional note on what was done."""
+
+    note: str | None = None
+
+
+class AlertHistoryEntry(BaseModel):
+    """One resolved alert from the ledger (issue #215): what the panel showed,
+    when it appeared and went, and who did what to make it go — or "cleared"
+    when it vanished with no recorded action (the condition stopped holding,
+    e.g. after an import)."""
+
+    id: int
+    category: str
+    summary: str
+    person_id: int | None
+    institution_id: int | None
+    user_id: int | None
+    opened_at: datetime
+    resolved_at: datetime
+    resolved_by: str | None
+    resolution: str
+
+
 class AdminAlerts(BaseModel):
     """Everything the alerts panel nags about, scoped to what the caller can
     act on; `total` feeds the badge in the navigation."""
@@ -81,6 +121,7 @@ class AdminAlerts(BaseModel):
     # institutions they are the administrative contact of), or "none".
     scope: str
     pending_registrations: list[PersonAlert]
+    duplicate_registrations: list[DuplicateRegistrationAlert]
     unreviewed_institutions: list[InstitutionAlert]
     institutions_missing_admin_contact: list[InstitutionAlert]
     admin_contacts_away: list[AdminContactAwayAlert]
