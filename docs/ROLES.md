@@ -31,8 +31,8 @@ the roles below it.**
 
 | Role | Meant for | Adds on top of the role below |
 |---|---|---|
-| `admin` | The people running the database. | User accounts (create, link to a person, merge, reset passwords, change roles, deactivate, delete), site settings (banner, login message, map key), the full Alerts panel (account and role-suggestion alerts, pending migrations), the Email log and test email, backups and restore, system status, deleting working groups, deleting a person record outright (`DELETE /people/{id}`, any status, confirmed in the UI — the record's affiliations, history, positions, nominations and photo go with it, and a member-role login linked to it is deleted too; talks given and emails sent keep a null reference); **view as** any other account (below). Cannot demote or deactivate their own account, nor delete their own record. |
-| `office` | The collaboration office: membership administration. | Approve/reject registrations and change anyone's status; edit any profile field (including ORCID iD and office-internal notes); create/edit/delete institutions; manage every affiliation and author period; assign and end every collaboration position; register people directly (gets a real response instead of the neutral acknowledgement, and no rate limit); see membership-event notes and actors; the membership and institution alerts in the Alerts panel (pending registrations, institutions to review or without a contact, affiliation, voting and authorship problems). |
+| `admin` | The people running the database. | User accounts (create, link to a person, merge, reset passwords, change roles, deactivate, delete), site settings (banner, login message, map key), the full Alerts panel (account and role-suggestion alerts, pending migrations) and its complete history, the Email log and test email, backups and restore, system status, deleting working groups, deleting a person record outright (`DELETE /people/{id}`, any status, confirmed in the UI — the record's affiliations, history, positions, nominations and photo go with it, and a member-role login linked to it is deleted too; talks given and emails sent keep a null reference); **view as** any other account (below). Cannot demote or deactivate their own account, nor delete their own record. |
+| `office` | The collaboration office: membership administration. | Approve/reject registrations and change anyone's status; edit any profile field (including ORCID iD and office-internal notes); create/edit/delete institutions; manage every affiliation and author period; assign and end every collaboration position; register people directly (gets a real response instead of the neutral acknowledgement, and no rate limit); see membership-event notes and actors; the membership and institution alerts in the Alerts panel (pending registrations, duplicate registrations, institutions to review or without a contact, affiliation, voting and authorship problems) and their history. |
 | `leadership` | Leadership Council representatives and deputies. | Create and edit working groups, add or remove anyone from them, name and end **working-group coordinators** (no other position); edit any publication, its status, people and reviewers, build and preview author lists (`can_manage_publications`). |
 | `speakers_committee` | The speakers committee. | Create/edit/delete events; edit or delete **any** talk; act on any nomination (shortlist, assign, decline) (`can_manage_talks`). |
 | `member` | Everyone else with a sign-in. | See the directory, institutions, working groups, leadership, events, talks, publications and statistics; the self-service actions below. |
@@ -69,7 +69,7 @@ Some permissions come from a relationship to the record rather than the role:
 |---|---|
 | **Publication contact** (attached with the `contact` role; the creator automatically) | Edit the paper, attach and remove people (except reviewers), request collaboration review and withdraw that request, generate the paper's author list. |
 | **Working-group coordinator** (active `wg_coordinator` position for that group) | Add and remove members of the group. For publications tagged with the group: the same as a contact. |
-| **Administrative Institutional Contact** (active `admin_contact` position for that institution) | Edit the `ADMIN_CONTACT_EDITABLE` fields — position (career stage, with the free text behind "other"), research time — of people currently at the institution, and approve or reject **pending** registrations of people at the institution (Approve / Reject buttons on the profile page). The Alerts panel shows them those pending registrations and nothing else. |
+| **Administrative Institutional Contact** (active `admin_contact` position for that institution) | Edit the `ADMIN_CONTACT_EDITABLE` fields — position (career stage, with the free text behind "other"), research time — of people currently at the institution, and approve or reject **pending** registrations of people at the institution (Approve / Reject buttons on the profile page and in the Alerts panel). The Alerts panel shows them those pending registrations and nothing else, plus the history of registrations decided at their institutions. |
 | **Talk creator** | Edit or delete the talk. |
 
 ## View as (admin)
@@ -177,3 +177,18 @@ positions change.
 - Give a position a permission: add an `is_<position>_for`-style helper in
   `security.py` next to `is_wg_coordinator_of`, check it in the router, and
   document it here and in `CLAUDE.md`.
+
+## Alert history
+
+Every alerts-panel item is also recorded in the alert ledger (`alert_log`,
+`app/services/alert_log.py`, issue #215): when it first showed, when it
+stopped showing, who did what to make it go. Loading the panel reconciles
+the live alerts against the ledger; the endpoints that change people,
+institutions, accounts and positions note their action on any open alert
+about that record (`alert_log.touch`), and the ones that *are* the alert's
+resolution (approving or rejecting a registration, confirming an
+institution move, dismissing a role suggestion, marking a duplicate
+registration handled) close it on the spot (`alert_log.resolve`). An alert
+that went away with no action on record is "cleared". The history at the
+bottom of the panel is scoped like the panel itself, so someone emailed
+about a problem can see whether a colleague already dealt with it.

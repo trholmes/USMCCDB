@@ -23,7 +23,7 @@ from app.schemas.membership import (
     WorkingGroupOut,
     WorkingGroupUpdate,
 )
-from app.services import notifications, website
+from app.services import alert_log, notifications, website
 from app.security import (
     can_manage_working_groups,
     get_current_user,
@@ -301,6 +301,8 @@ def create_collab_role(
             notifications.queue(
                 background, notifications.wg_coordinator_changed(db, person, wg, "added", user)
             )
+    alert_log.touch(db, user, f"position added: {role.title}", person_id=person.id,
+                    institution_id=role.institution_id)
     db.commit()
     db.refresh(role)
     _poke_website_if_shown(background, role, _is_current(role, date.today()))
@@ -342,6 +344,8 @@ def update_collab_role(
                 db, role.person, role.working_group, "term ended", user
             ),
         )
+    alert_log.touch(db, user, f"position edited: {role.title}", person_id=role.person_id,
+                    institution_id=role.institution_id)
     db.commit()
     db.refresh(role)
     _poke_website_if_shown(background, role, was_shown or _is_current(role, today))
@@ -367,6 +371,8 @@ def delete_collab_role(
             notifications.wg_coordinator_changed(db, role.person, role.working_group, "removed", user),
         )
     shown = _is_current(role, date.today())
+    alert_log.touch(db, user, f"position deleted: {role.title}", person_id=role.person_id,
+                    institution_id=role.institution_id)
     db.delete(role)
     db.commit()
     _poke_website_if_shown(background, role, shown)

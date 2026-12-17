@@ -368,6 +368,33 @@ export interface PersonAlert {
   name: string
   email: string | null
   detail: string | null
+  // Pending registrations: the institution the detail names.
+  institution_id?: number | null
+}
+
+// A public registration that matched an existing record (issue #215): kept
+// as an alert until the office marks it handled.
+export interface DuplicateRegistrationAlert {
+  alert_id: number
+  person_id: number | null
+  summary: string
+  submitted_at: string
+}
+
+// One resolved alert from the history (issue #215).
+export interface AlertHistoryEntry {
+  id: number
+  category: string
+  summary: string
+  person_id: number | null
+  institution_id: number | null
+  user_id: number | null
+  opened_at: string
+  resolved_at: string
+  resolved_by: string | null
+  // "registration approved", "institution activated", …; "cleared" when
+  // the alert vanished with no action recorded.
+  resolution: string
 }
 
 export interface InstitutionAlert {
@@ -407,6 +434,7 @@ export interface AdminAlerts {
   // or nothing.
   scope: 'admin' | 'office' | 'admin_contact' | 'none'
   pending_registrations: PersonAlert[]
+  duplicate_registrations: DuplicateRegistrationAlert[]
   unreviewed_institutions: InstitutionAlert[]
   institutions_missing_admin_contact: InstitutionAlert[]
   admin_contacts_away: AdminContactAwayAlert[]

@@ -1,3 +1,4 @@
+from app.models.alerts import AlertRecord
 from app.models.auth import LoginEvent, RoleSuggestionDismissal, User, UserRole
 from app.models.authorlist import AuthorList
 from app.models.notifications import EmailLog
@@ -33,7 +34,7 @@ from app.models.speakers import (
 )
 
 __all__ = [
-    "User", "UserRole", "AuthorList", "LoginEvent", "SiteSetting", "EmailLog",
+    "AlertRecord", "User", "UserRole", "AuthorList", "LoginEvent", "SiteSetting", "EmailLog",
     "Person", "Institution", "Affiliation", "WorkingGroup", "WorkingGroupMember",
     "CollabRole", "CollabRoleType", "MembershipEvent", "AuthorPeriod",
     "CareerStage", "MemberStatus",

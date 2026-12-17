@@ -4939,6 +4939,7 @@ def test_admin_alerts(admin):
     # The nav badge total counts every category.
     assert alerts["total"] == (
         len(alerts["pending_registrations"])
+        + len(alerts["duplicate_registrations"])
         + len(alerts["unreviewed_institutions"])
         + len(alerts["institutions_missing_admin_contact"])
         + len(alerts["admin_contacts_away"])
@@ -6419,3 +6420,130 @@ def test_talk_and_event_links_must_be_http(admin):
     assert r.status_code == 200 and r.json()["url"] == "HTTP://CONF.example.org"
     assert admin.delete(f"/api/v1/talks/{talk['id']}").status_code == 204
     assert admin.delete(f"/api/v1/events/{event['id']}").status_code == 204
+
+
+def test_alert_history(admin):
+    """Issue #215: every alert leaves a trace — when it appeared, when it went
+    and who did what — and a duplicate registration, which creates nothing
+    the panel could query, is an alert of its own until marked handled."""
+    r = admin.post(
+        "/api/v1/people/register",
+        json={
+            "given_name": "Hilda",
+            "family_name": "History",
+            "preferred_name": "Hil",
+            "email": "hilda.history@example.edu",
+            "career_stage": "faculty",
+            "institution_name": "Ledger University",
+            "institution_is_us": True,
+        },
+    )
+    assert r.status_code == 201, r.text
+    pid = r.json()["id"]
+    # Loading the panel opens ledger rows for what it shows.
+    alerts = admin.get("/api/v1/alerts").json()
+    pending = {p["person_id"]: p for p in alerts["pending_registrations"]}
+    inst_id = next(
+        i["institution_id"] for i in alerts["unreviewed_institutions"]
+        if i["name"] == "Ledger University"
+    )
+    assert pending[pid]["institution_id"] == inst_id
+    before = {h["id"] for h in admin.get("/api/v1/alerts/history").json()}
+
+    # Approving closes the pending alert on the spot, attributed to the admin.
+    r = admin.post(f"/api/v1/people/{pid}/status", json={"status": "active"})
+    assert r.status_code == 200, r.text
+    history = [h for h in admin.get("/api/v1/alerts/history").json() if h["id"] not in before]
+    approved = [h for h in history if h["category"] == "pending_registration"]
+    assert len(approved) == 1
+    assert approved[0]["person_id"] == pid
+    assert approved[0]["resolution"] == "registration approved"
+    assert approved[0]["resolved_by"] == "testadmin"
+    assert "Hil History" in approved[0]["summary"]
+    assert approved[0]["opened_at"] <= approved[0]["resolved_at"]
+
+    # Activating the institution makes the review alert vanish; the next
+    # panel load attributes that to the activation.
+    r = admin.patch(f"/api/v1/institutions/{inst_id}", json={"is_active": True})
+    assert r.status_code == 200, r.text
+    assert "Ledger University" not in [
+        i["name"] for i in admin.get("/api/v1/alerts").json()["unreviewed_institutions"]
+    ]
+    history = [h for h in admin.get("/api/v1/alerts/history").json() if h["id"] not in before]
+    reviewed = [h for h in history if h["category"] == "unreviewed_institution"]
+    assert len(reviewed) == 1
+    assert reviewed[0]["institution_id"] == inst_id
+    assert reviewed[0]["resolution"] == "institution activated"
+    assert reviewed[0]["resolved_by"] == "testadmin"
+    # Newest first.
+    assert history[0]["category"] == "unreviewed_institution"
+
+    # A public registration with the member's email creates nothing but an
+    # alert the office closes by hand once they have followed up.
+    r = TestClient(app).post(
+        "/api/v1/people/register",
+        json={
+            "given_name": "Hilda",
+            "family_name": "Again",
+            "email": "hilda.history@example.edu",
+            "career_stage": "faculty",
+            "institution_name": "Ledger University",
+            "institution_is_us": True,
+        },
+    )
+    assert r.status_code == 201, r.text
+    assert "id" not in r.json()
+    alerts = admin.get("/api/v1/alerts").json()
+    dup = [d for d in alerts["duplicate_registrations"] if d["person_id"] == pid]
+    assert len(dup) == 1
+    assert "Hilda Again <hilda.history@example.edu>" in dup[0]["summary"]
+    assert "Hil History" in dup[0]["summary"]
+    assert alerts["total"] >= 1
+    # A resubmission while it is open does not pile up.
+    TestClient(app).post(
+        "/api/v1/people/register",
+        json={
+            "given_name": "Hilda",
+            "family_name": "Again",
+            "email": "hilda.history@example.edu",
+            "career_stage": "faculty",
+            "institution_name": "Ledger University",
+            "institution_is_us": True,
+        },
+    )
+    alerts = admin.get("/api/v1/alerts").json()
+    assert len([d for d in alerts["duplicate_registrations"] if d["person_id"] == pid]) == 1
+    alert_id = dup[0]["alert_id"]
+    # Live categories cannot be closed by hand; the ledger-only one can.
+    r = admin.post(f"/api/v1/alerts/{alert_id}/resolve", json={"note": "same person, told them"})
+    assert r.status_code == 204, r.text
+    assert admin.post(f"/api/v1/alerts/{alert_id}/resolve", json={}).status_code == 404
+    assert pid not in [
+        d["person_id"] for d in admin.get("/api/v1/alerts").json()["duplicate_registrations"]
+    ]
+    history = admin.get("/api/v1/alerts/history").json()
+    assert history[0]["category"] == "duplicate_registration"
+    assert history[0]["resolution"] == "marked handled: same person, told them"
+    assert history[0]["resolved_by"] == "testadmin"
+
+    # Scope: a member has no history; the office sees it without the
+    # admin-only categories.
+    member, _ = _linked_member(admin, given="No", family="History", email="no.history@example.edu")
+    assert member.get("/api/v1/alerts/history").status_code == 403
+    r = admin.post(
+        "/api/v1/auth/users",
+        json={"username": "history.officer", "password": "office-pw-123", "role": "office"},
+    )
+    assert r.status_code == 201, r.text
+    officer = TestClient(app)
+    assert officer.post(
+        "/api/v1/auth/login", json={"username": "history.officer", "password": "office-pw-123"}
+    ).status_code == 200
+    office_history = officer.get("/api/v1/alerts/history").json()
+    assert {h["category"] for h in office_history} <= {
+        "pending_registration", "duplicate_registration", "unreviewed_institution",
+        "institution_missing_admin_contact", "admin_contact_away",
+        "active_without_affiliation", "ineligible_voting_member",
+        "open_author_period_not_active", "affiliation_change_to_review",
+    }
+    assert any(h["id"] == history[0]["id"] for h in office_history)

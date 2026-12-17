@@ -1,17 +1,38 @@
-import { Anchor, Badge, Button, Card, Group, Stack, Text, Title } from '@mantine/core'
+import { Anchor, Badge, Button, Card, Group, Stack, Table, Text, Title } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
 import { useAlerts } from '../auth/AlertsContext'
 import { useSession } from '../auth/SessionContext'
+import { useEmailConfirm } from '../emailWarnings'
 import type {
   AdminContactAwayAlert,
   AffiliationChangeAlert,
+  AlertHistoryEntry,
+  DuplicateRegistrationAlert,
   InstitutionAlert,
   PersonAlert,
   RoleSuggestionAlert,
 } from '../api/types'
+
+// Ledger categories (app/services/alert_log.py) as the history names them.
+const CATEGORY_LABELS: Record<string, string> = {
+  pending_registration: 'Pending registration',
+  duplicate_registration: 'Duplicate registration',
+  unreviewed_institution: 'Institution to review',
+  institution_missing_admin_contact: 'No administrative contact',
+  admin_contact_away: 'Administrative contact left',
+  incomplete_orcid_registration: 'Incomplete ORCID registration',
+  unlinked_account: 'Sign-in not linked',
+  role_suggestion: 'Account role to review',
+  active_without_affiliation: 'Active without affiliation',
+  ineligible_voting_member: 'Voting member not eligible',
+  open_author_period_not_active: 'Open-ended authorship',
+  affiliation_change_to_review: 'Institution change to confirm',
+}
+
+const when = (iso: string) => new Date(iso).toLocaleString()
 
 function Section({
   title,
@@ -57,6 +78,98 @@ function PersonRow({ item }: { item: PersonAlert }) {
           — {item.detail}
         </Text>
       )}
+    </Group>
+  )
+}
+
+/** A pending registration with the decision right there (issue #215):
+ * approving is its own action, not a pick from the status list. */
+function PendingRegistrationRow({ item, onDecided }: { item: PersonAlert; onDecided: () => void }) {
+  const confirmEmail = useEmailConfirm()
+  const [busy, setBusy] = useState(false)
+  const decide = async (status: 'active' | 'rejected') => {
+    const question =
+      status === 'active'
+        ? `Approve ${item.name}'s registration? They become an active member with access to the database.`
+        : `Reject ${item.name}'s registration?`
+    if (!confirmEmail(question, status === 'active' ? 'registration_approved' : 'registration_rejected'))
+      return
+    setBusy(true)
+    try {
+      await api.post(`/people/${item.person_id}/status`, { status })
+      notifications.show({
+        message: `${item.name}'s registration ${status === 'active' ? 'approved' : 'rejected'}`,
+      })
+      onDecided()
+    } catch (err: any) {
+      notifications.show({ color: 'red', message: err.message })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Group gap="xs" wrap="nowrap" justify="space-between">
+      <PersonRow item={item} />
+      <Group gap="xs" wrap="nowrap">
+        <Button size="compact-xs" color="green" loading={busy} onClick={() => decide('active')}>
+          Approve
+        </Button>
+        <Button
+          size="compact-xs"
+          variant="outline"
+          color="red"
+          disabled={busy}
+          onClick={() => decide('rejected')}
+        >
+          Reject
+        </Button>
+      </Group>
+    </Group>
+  )
+}
+
+function DuplicateRegistrationRow({
+  item,
+  onHandled,
+}: {
+  item: DuplicateRegistrationAlert
+  onHandled: () => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const handled = async () => {
+    const note = window.prompt(
+      'Mark this duplicate registration handled? Optionally note what you did (recorded in the alert history).',
+      '',
+    )
+    if (note === null) return
+    setBusy(true)
+    try {
+      await api.post(`/alerts/${item.alert_id}/resolve`, { note: note.trim() || null })
+      notifications.show({ message: 'Duplicate registration marked handled' })
+      onHandled()
+    } catch (err: any) {
+      notifications.show({ color: 'red', message: err.message })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Group gap="xs" wrap="nowrap" justify="space-between">
+      <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
+        {item.person_id ? (
+          <Anchor component={Link} to={`/people/${item.person_id}`} size="sm">
+            {item.summary}
+          </Anchor>
+        ) : (
+          <Text size="sm">{item.summary}</Text>
+        )}
+        <Text size="sm" c="dimmed" style={{ whiteSpace: 'nowrap' }}>
+          — {when(item.submitted_at)}
+        </Text>
+      </Group>
+      <Button size="compact-xs" variant="light" loading={busy} onClick={handled}>
+        Mark handled
+      </Button>
     </Group>
   )
 }
@@ -240,8 +353,113 @@ function RoleSuggestionRow({
   )
 }
 
+const PAGE = 25
+
+/** Resolved alerts, newest first: what was shown, when it appeared and
+ * went, who made it go and how (issue #215). Reloaded with the panel so an
+ * action taken here shows up at once. */
+function History({ version }: { version: number }) {
+  const [rows, setRows] = useState<AlertHistoryEntry[]>([])
+  const [limit, setLimit] = useState(PAGE)
+  const [loaded, setLoaded] = useState(false)
+  const load = useCallback(async () => {
+    try {
+      setRows(await api.get<AlertHistoryEntry[]>(`/alerts/history?limit=${limit + 1}`))
+    } catch {
+      setRows([])
+    } finally {
+      setLoaded(true)
+    }
+  }, [limit])
+  useEffect(() => {
+    load()
+  }, [load, version])
+  if (!loaded) return null
+  const more = rows.length > limit
+  const shown = rows.slice(0, limit)
+  const subject = (h: AlertHistoryEntry) =>
+    h.person_id ? (
+      <Anchor component={Link} to={`/people/${h.person_id}`} size="sm">
+        {h.summary}
+      </Anchor>
+    ) : h.institution_id ? (
+      <Anchor component={Link} to={`/institutions/${h.institution_id}`} size="sm">
+        {h.summary}
+      </Anchor>
+    ) : (
+      <Text size="sm">{h.summary}</Text>
+    )
+  return (
+    <Card withBorder>
+      <Title order={5} mb={4}>
+        History
+      </Title>
+      <Text size="sm" c="dimmed" mb="xs">
+        Alerts that have been resolved, newest first, with who did what. An alert is
+        &ldquo;cleared&rdquo; when it went away with no action on record (the condition stopped
+        holding, e.g. after an import). Got an email about something that isn&rsquo;t listed above?
+        Look for it here.
+      </Text>
+      {shown.length === 0 ? (
+        <Text size="sm" c="dimmed">
+          No resolved alerts yet.
+        </Text>
+      ) : (
+        <Table.ScrollContainer minWidth={700}>
+          <Table striped highlightOnHover verticalSpacing={4}>
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Resolved</Table.Th>
+                <Table.Th>Alert</Table.Th>
+                <Table.Th>Resolution</Table.Th>
+                <Table.Th>By</Table.Th>
+                <Table.Th>Raised</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {shown.map((h) => (
+                <Table.Tr key={h.id}>
+                  <Table.Td style={{ whiteSpace: 'nowrap' }}>{when(h.resolved_at)}</Table.Td>
+                  <Table.Td>
+                    <Text size="xs" c="dimmed">
+                      {CATEGORY_LABELS[h.category] ?? h.category}
+                    </Text>
+                    {subject(h)}
+                  </Table.Td>
+                  <Table.Td>
+                    <Text size="sm" c={h.resolution === 'cleared' ? 'dimmed' : undefined}>
+                      {h.resolution}
+                    </Text>
+                  </Table.Td>
+                  <Table.Td>
+                    <Text size="sm" c={h.resolved_by ? undefined : 'dimmed'}>
+                      {h.resolved_by ?? '—'}
+                    </Text>
+                  </Table.Td>
+                  <Table.Td style={{ whiteSpace: 'nowrap' }}>{when(h.opened_at)}</Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        </Table.ScrollContainer>
+      )}
+      {more && (
+        <Button mt="xs" size="compact-xs" variant="subtle" onClick={() => setLimit(limit + PAGE)}>
+          Show more
+        </Button>
+      )}
+    </Card>
+  )
+}
+
 export default function AlertsPage() {
   const { alerts, refresh } = useAlerts()
+  // Bumped on every refresh from this page so the history reloads too.
+  const [version, setVersion] = useState(0)
+  const reload = useCallback(async () => {
+    await refresh()
+    setVersion((v) => v + 1)
+  }, [refresh])
 
   // The badge count may be minutes old — entering the panel re-checks.
   useEffect(() => {
@@ -261,7 +479,8 @@ export default function AlertsPage() {
             : alerts.scope === 'office'
               ? 'Things that need the collaboration office. '
               : 'Things that need an administrator. '}
-          Each alert clears itself as soon as the underlying issue is fixed.
+          Each alert clears itself as soon as the underlying issue is fixed; the history at the
+          bottom records who fixed what.
         </Text>
       </div>
 
@@ -276,12 +495,22 @@ export default function AlertsPage() {
         count={alerts.pending_registrations.length}
         description={
           contactOnly
-            ? 'Registrations at your institution waiting for your approval — the person has no database access until someone decides. Open their profile page to approve or reject.'
-            : 'Registrations waiting for approval — the person has no database access until someone decides. Approve or reject from their profile page.'
+            ? 'Registrations at your institution waiting for your approval — the person has no database access until someone decides. Approve or reject here, or open their profile page first to check the details.'
+            : 'Registrations waiting for approval — the person has no database access until someone decides. Approve or reject here, or open their profile page first to check the details.'
         }
       >
         {alerts.pending_registrations.map((p) => (
-          <PersonRow key={p.person_id} item={p} />
+          <PendingRegistrationRow key={p.person_id} item={p} onDecided={reload} />
+        ))}
+      </Section>
+
+      <Section
+        title="Duplicate registrations"
+        count={alerts.duplicate_registrations.length}
+        description="Public registrations that matched an existing record (by email or ORCID iD), so nothing was created. The submitter was only told the registration is pending and does not know about the match — contact them directly, then mark the alert handled."
+      >
+        {alerts.duplicate_registrations.map((d) => (
+          <DuplicateRegistrationRow key={d.alert_id} item={d} onHandled={reload} />
         ))}
       </Section>
 
@@ -321,7 +550,7 @@ export default function AlertsPage() {
         description="Records left behind by ORCID sign-ins that never submitted the registration form (the sign-in used to create the record up front; it no longer does). Discard them — or, if the sign-in belongs to an existing member, link its login to their real record under Admin → User accounts (the stub is deleted with it)."
       >
         {alerts.incomplete_orcid_registrations.map((p) => (
-          <IncompleteRegistrationRow key={p.person_id} item={p} onDiscarded={refresh} />
+          <IncompleteRegistrationRow key={p.person_id} item={p} onDiscarded={reload} />
         ))}
       </Section>
 
@@ -345,7 +574,7 @@ export default function AlertsPage() {
         description="Leadership positions come with database permissions — chair and vice chair as admin, representatives and deputies as leadership, the speakers committee as speakers_committee — but positions never change an account by themselves. These sign-ins hold a role that doesn't match the person's current positions (including admins whose term as chair has ended). Apply the suggestion, or dismiss it to keep the role — it comes back only if the person's positions change."
       >
         {alerts.role_suggestions.map((s) => (
-          <RoleSuggestionRow key={s.user_id} item={s} onApplied={refresh} />
+          <RoleSuggestionRow key={s.user_id} item={s} onApplied={reload} />
         ))}
       </Section>
 
@@ -375,7 +604,7 @@ export default function AlertsPage() {
         description="Members who moved their own primary institution. The change is already applied and the office and institution admin contacts were emailed — check it looks right (correct the affiliation history on the profile page if not), then confirm."
       >
         {alerts.affiliation_changes_to_review.map((a) => (
-          <AffiliationChangeRow key={a.affiliation_id} item={a} onConfirmed={refresh} />
+          <AffiliationChangeRow key={a.affiliation_id} item={a} onConfirmed={reload} />
         ))}
       </Section>
 
@@ -398,6 +627,8 @@ export default function AlertsPage() {
           Admin → System
         </Anchor>
       </Section>
+
+      <History version={version} />
     </Stack>
   )
 }

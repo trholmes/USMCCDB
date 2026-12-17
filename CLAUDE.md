@@ -103,7 +103,11 @@ itself, so the database just has to exist.
   (`can_manage_publications`). Roles are assigned explicitly by an admin
   — a person's leadership positions (`collab_roles`) never grant them; the
   admin alerts panel only *suggests* a change (`_role_suggestions` in
-  `app/routers/alerts.py`, issue #167). Members may edit only the
+  `app/routers/alerts.py`, issue #167). Every alert's life — first seen,
+  resolved when, by whom, how — is kept in `alert_log`
+  (`app/services/alert_log.py`, issue #215): endpoints that change a person,
+  institution or account `touch` the open alerts about it, and the ones that
+  resolve an alert outright `resolve` it. Members may edit only the
   `SELF_EDITABLE` fields on their own profile and set only `SELF_SETTABLE_STATUSES`;
   moderation states (`pending`/`rejected`) are decided by the office — or, for
   pending registrations, by an active `admin_contact` of the person's
